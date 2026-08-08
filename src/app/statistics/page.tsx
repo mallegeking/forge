@@ -35,7 +35,7 @@ export default async function StatisticsPage() {
   ]);
   const [rows, repRanges] = program
     ? await Promise.all([
-        getStatsRows(program.id),
+        getStatsRows(),
         getExerciseRepRanges(program.id),
       ])
     : [[], new Map()];

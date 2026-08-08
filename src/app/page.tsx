@@ -20,6 +20,7 @@ import { formatWeight, shortDayName } from "@/lib/format";
 import { getDict } from "@/lib/i18n/server";
 import {
   startSessionAction,
+  startFreestyleSessionAction,
   logoutAction,
   postponeDeloadAction,
 } from "@/app/actions";
@@ -32,6 +33,7 @@ import {
   Check,
   Moon,
   BarChart3,
+  Shuffle,
 } from "lucide-react";
 
 // Reads the database and resolves "today" — must render per request, never
@@ -265,6 +267,20 @@ export default async function Home() {
               </button>
             </form>
           ))}
+
+        {/* Off-plan workout — always available, including rest days and after
+            today's session is done. Never touches the scheduled day. */}
+        <form action={startFreestyleSessionAction} className="mt-2.5">
+          <button
+            type="submit"
+            className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[12px] border border-input text-muted-foreground transition-transform active:scale-[0.98]"
+          >
+            <Shuffle className="size-[13px]" strokeWidth={2.4} />
+            <span className="font-display text-[14px] font-semibold tracking-[0.14em] uppercase">
+              {t.home.freestyleWorkout}
+            </span>
+          </button>
+        </form>
       </section>
 
       {/* Coach's note */}

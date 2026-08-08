@@ -5,6 +5,12 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { AUTH_COOKIE, checkPasscode, sessionToken } from "@/lib/auth";
+import { getRecentPriorSessionsForExercise } from "@/lib/queries";
+import {
+  readinessToIncrease,
+  summarizeExerciseSession,
+} from "@/lib/progression";
+import { FREESTYLE_RX } from "@/lib/freestyle";
 import {
   startOrResumeSession,
   completeSession,
@@ -28,6 +34,7 @@ import {
   updateExercise,
   createProgram,
   duplicateProgram,
+  startFreestyleSession,
   renameProgram,
   archiveProgram,
   restoreProgram,
@@ -100,6 +107,39 @@ export async function startSessionAction(formData: FormData) {
   const locale = await getLocale();
   after(() => pregenerateSessionTips(sessionId, locale));
   redirect(`/session/${sessionId}`);
+}
+
+/**
+ * Start an off-plan session (training with someone else, machines picked as you
+ * go). No tip pre-generation: there are no prescribed exercises to write cues
+ * for — the session starts empty and tips are fetched per exercise on demand.
+ */
+export async function startFreestyleSessionAction() {
+  const sessionId = await startFreestyleSession();
+  revalidatePath("/");
+  redirect(`/session/${sessionId}`);
+}
+
+/**
+ * History for an exercise added mid-session: what you did last time and the
+ * resulting readiness. The session page already carries this for prescribed
+ * exercises; an off-plan one is picked after render, so the client fetches it.
+ */
+export async function exerciseSessionContextAction(input: {
+  sessionId: string;
+  exerciseId: string;
+}) {
+  const prior = await getRecentPriorSessionsForExercise(
+    input.exerciseId,
+    input.sessionId,
+    2
+  );
+  return {
+    lastSession: prior[0] ?? null,
+    readiness: readinessToIncrease(
+      prior.map((s) => summarizeExerciseSession(s.sets, FREESTYLE_RX))
+    ),
+  };
 }
 
 export async function finishSessionAction(formData: FormData) {

@@ -44,8 +44,15 @@ import {
   completeSessionAction,
   reopenSessionAction,
   saveNoteAction,
+  exerciseSessionContextAction,
 } from "@/app/actions";
 import { useT, useLocale } from "@/components/i18n/i18n-provider";
+import {
+  ExercisePicker,
+  type PickedExercise,
+} from "@/components/program/exercise-picker";
+import { FREESTYLE_RX } from "@/lib/freestyle";
+import type { Exercise } from "@/db/schema";
 import type {
   SessionView as SessionViewData,
   SessionExerciseView,
@@ -53,6 +60,28 @@ import type {
 } from "@/lib/queries";
 
 const EASE = "cubic-bezier(0.22,1,0.36,1)";
+
+/**
+ * Stand-in for "the current exercise" while a freestyle session is still empty.
+ * The hooks below all read from it, so it keeps them unconditional; the markup
+ * renders the empty state instead of anything derived from this.
+ */
+const PLACEHOLDER_EXERCISE: SessionExerciseView = {
+  prescriptionId: "placeholder",
+  exerciseId: "placeholder",
+  name: "",
+  type: "compound",
+  injuryNote: null,
+  defaultRestSeconds: 90,
+  isBodyweightPlus: false,
+  orderIndex: 0,
+  ...FREESTYLE_RX,
+  loggedSets: [],
+  note: null,
+  lastSession: null,
+  readiness: "building",
+  tip: null,
+};
 
 /** ISO weekday (1 = Mon … 7 = Sun). Local copy so this client file doesn't
     pull the server `queries` module (and its DB imports) into the bundle. */
@@ -80,6 +109,7 @@ export function SessionView({
   weekDoneAfter,
   exerciseCount,
   nextDay,
+  library,
 }: {
   view: SessionViewData;
   weekTotal: number;
@@ -87,6 +117,8 @@ export function SessionView({
   weekDoneAfter: number;
   exerciseCount: number;
   nextDay: { name: string; weekday: number } | null;
+  /** Exercise library, for picking movements mid-session (freestyle). */
+  library: Exercise[];
 }) {
   const t = useT();
   const locale = useLocale();
@@ -94,7 +126,22 @@ export function SessionView({
   const [, startTransition] = useTransition();
   useWakeLock();
 
-  const exercises = view.exercises;
+  // Off-plan session: nothing is prescribed, exercises are picked as you go.
+  const isFreestyle = view.session.isFreestyle;
+
+  // Exercises added mid-session. They live client-side until their first set is
+  // logged — an exercise with no sets isn't part of the session, so there's
+  // nothing for the server to store. Once a set lands, getSessionView returns
+  // the exercise and the local copy is deduped away, so the server stays the
+  // source of truth.
+  const [added, setAdded] = useState<SessionExerciseView[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const exercises = useMemo(() => {
+    if (added.length === 0) return view.exercises;
+    const known = new Set(view.exercises.map((e) => e.exerciseId));
+    return [...view.exercises, ...added.filter((a) => !known.has(a.exerciseId))];
+  }, [view.exercises, added]);
+
   const isDeload = view.session.isDeload;
   const startAt = view.session.performedAt.getTime();
   const weekday = isoWeekday(view.session.performedAt);
@@ -117,7 +164,24 @@ export function SessionView({
   // session keeps its history). The DB stays the source of truth — each logged
   // set is written through `logSetAction`.
   const [logged, setLogged] = useState<LoggedSetRow[][]>(() =>
-    exercises.map((ex) => ex.loggedSets)
+    view.exercises.map((ex) => ex.loggedSets)
+  );
+
+  /**
+   * Update one exercise's logged sets by position, growing the array if the
+   * exercise was added mid-session. A plain `.map()` would silently drop the
+   * write for an index past the end.
+   */
+  const updateLogged = useCallback(
+    (index: number, fn: (rows: LoggedSetRow[]) => LoggedSetRow[]) => {
+      setLogged((prev) => {
+        const next = prev.slice();
+        while (next.length <= index) next.push([]);
+        next[index] = fn(next[index] ?? []);
+        return next;
+      });
+    },
+    []
   );
 
   // Start on the first exercise that still has sets to log.
@@ -132,10 +196,16 @@ export function SessionView({
   const [screen, setScreen] = useState<"session" | "done">("session");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
 
-  const ex = exercises[exIndex];
+  // A freestyle session starts with nothing in it. Rather than branch every
+  // hook below on an empty list, fall back to a placeholder the UI never
+  // renders — the empty state is handled in the markup.
+  const ex = exercises[exIndex] ?? PLACEHOLDER_EXERCISE;
+  const isEmpty = exercises.length === 0;
   const cur = logged[exIndex] ?? [];
   const effSets = effSetsOf(ex);
-  const targetMet = cur.length >= effSets;
+  // Freestyle has no prescribed volume, so there's no target to "meet": the
+  // primary button keeps offering the next set until you finish or move on.
+  const targetMet = !isFreestyle && cur.length >= effSets;
   const isLast = exIndex >= exercises.length - 1;
   // Bodyweight-plus lifts show their load as ADDED weight: "+7.5 KG × 7".
   const pre = ex.isBodyweightPlus ? "+" : "";
@@ -150,6 +220,9 @@ export function SessionView({
         const last = own[own.length - 1];
         return { weight: last.weightKg, reps: last.reps };
       }
+      // An exercise added a moment ago isn't in `exercises` yet (state lands on
+      // the next render) — seed it blank rather than crashing.
+      if (!e) return { weight: 0, reps: FREESTYLE_RX.repMax };
       const fromHistory = e.lastSession?.sets[0]?.weightKg ?? 0;
       const weight =
         isDeload && fromHistory > 0
@@ -306,10 +379,8 @@ export function SessionView({
       weightKg: weight,
       reps,
     };
-    const complete = cur.length + 1 >= effSets;
-    setLogged((prev) =>
-      prev.map((rows, i) => (i === exIndex ? [...rows, optimistic] : rows))
-    );
+    const complete = !isFreestyle && cur.length + 1 >= effSets;
+    updateLogged(exIndex, (rows) => [...rows, optimistic]);
     setFlashUntil(0);
     if (!complete) {
       setRestTotal(ex.defaultRestSeconds);
@@ -322,30 +393,34 @@ export function SessionView({
         weightKg: weight,
         reps,
       });
-      setLogged((prev) =>
-        prev.map((rows, i) =>
-          i === exIndex
-            ? rows.map((s) =>
-                s.id === tempId
-                  ? { ...s, id: saved.id, setNumber: saved.setNumber }
-                  : s
-              )
-            : rows
+      updateLogged(exIndex, (rows) =>
+        rows.map((s) =>
+          s.id === tempId
+            ? { ...s, id: saved.id, setNumber: saved.setNumber }
+            : s
         )
       );
     });
-  }, [cur.length, weight, reps, effSets, ex, exIndex, view.session.id, ensureAudio, startTransition]);
+  }, [
+    cur.length,
+    weight,
+    reps,
+    effSets,
+    ex,
+    exIndex,
+    isFreestyle,
+    updateLogged,
+    view.session.id,
+    ensureAudio,
+    startTransition,
+  ]);
 
   // Edit a logged set in place (optimistic, then persisted).
   const commitSetEdit = useCallback(
     (setId: string, weightKg: number, reps: number) => {
       setEditingSetId(null);
-      setLogged((prev) =>
-        prev.map((rows, i) =>
-          i === exIndex
-            ? rows.map((s) => (s.id === setId ? { ...s, weightKg, reps } : s))
-            : rows
-        )
+      updateLogged(exIndex, (rows) =>
+        rows.map((s) => (s.id === setId ? { ...s, weightKg, reps } : s))
       );
       startTransition(async () => {
         await updateSetAction({
@@ -356,23 +431,82 @@ export function SessionView({
         });
       });
     },
-    [exIndex, view.session.id, startTransition]
+    [exIndex, updateLogged, view.session.id, startTransition]
   );
 
   // Delete a logged set (optimistic). The server reindexes the remaining sets.
   const removeSet = useCallback(
     (setId: string) => {
       setEditingSetId(null);
-      setLogged((prev) =>
-        prev.map((rows, i) =>
-          i === exIndex ? rows.filter((s) => s.id !== setId) : rows
-        )
-      );
+      updateLogged(exIndex, (rows) => rows.filter((s) => s.id !== setId));
       startTransition(async () => {
         await deleteSetAction({ id: setId, sessionId: view.session.id });
       });
     },
-    [exIndex, view.session.id, startTransition]
+    [exIndex, updateLogged, view.session.id, startTransition]
+  );
+
+  /**
+   * Add an exercise to this session and jump straight to it. Nothing is written
+   * server-side yet — the exercise becomes part of the session when its first
+   * set is logged (which is also what makes it survive a reload).
+   */
+  const addExercise = useCallback(
+    (exerciseId: string, meta: PickedExercise) => {
+      setPickerOpen(false);
+      const existing = exercises.findIndex((e) => e.exerciseId === exerciseId);
+      if (existing !== -1) {
+        moveTo(existing);
+        return;
+      }
+      setAdded((prev) => [
+        ...prev,
+        {
+          prescriptionId: `unprescribed:${exerciseId}`,
+          exerciseId,
+          name: meta.name,
+          type: meta.type,
+          injuryNote: null,
+          defaultRestSeconds: meta.defaultRestSeconds,
+          isBodyweightPlus: meta.isBodyweightPlus,
+          orderIndex: exercises.length,
+          ...FREESTYLE_RX,
+          loggedSets: [],
+          note: null,
+          lastSession: null,
+          readiness: "building",
+          tip: null,
+        },
+      ]);
+      moveTo(exercises.length);
+
+      // Fill in "last time" and the readiness flag for a machine you've
+      // trained before. Prescribed exercises get this from the server render;
+      // one picked mid-session has to ask for it.
+      startTransition(async () => {
+        const ctx = await exerciseSessionContextAction({
+          sessionId: view.session.id,
+          exerciseId,
+        });
+        if (!ctx.lastSession) return;
+        setAdded((prev) =>
+          prev.map((a) =>
+            a.exerciseId === exerciseId
+              ? { ...a, lastSession: ctx.lastSession, readiness: ctx.readiness }
+              : a
+          )
+        );
+        // Seed the steppers from what you lifted last time, as the normal
+        // per-exercise flow does — but never overwrite sets already logged.
+        setLogged((cur) => {
+          if ((cur[exercises.length] ?? []).length === 0) {
+            setWeight(ctx.lastSession!.sets[0]?.weightKg ?? 0);
+          }
+          return cur;
+        });
+      });
+    },
+    [exercises, moveTo, view.session.id, startTransition]
   );
 
   // Advance to the next exercise and start a skippable transition rest using
@@ -392,9 +526,11 @@ export function SessionView({
   const finish = useCallback(() => {
     // Guard against an accidental finish: if any exercise still has sets to log,
     // confirm before sealing the session.
-    const incomplete = exercises.filter(
-      (e, i) => (logged[i] ?? []).length < effSetsOf(e)
-    ).length;
+    // Freestyle has no prescribed volume, so there's nothing to be short of.
+    const incomplete = isFreestyle
+      ? 0
+      : exercises.filter((e, i) => (logged[i] ?? []).length < effSetsOf(e))
+          .length;
     if (incomplete > 0 && !window.confirm(t.session.finishConfirm)) return;
 
     let volKg = 0;
@@ -466,7 +602,17 @@ export function SessionView({
     startTransition(async () => {
       await completeSessionAction({ sessionId: view.session.id });
     });
-  }, [exercises, logged, effSetsOf, rxOf, clockBase, t, view.session.id, startTransition]);
+  }, [
+    exercises,
+    logged,
+    effSetsOf,
+    rxOf,
+    isFreestyle,
+    clockBase,
+    t,
+    view.session.id,
+    startTransition,
+  ]);
 
   // Reopen a finished session from the receipt and drop back into logging.
   const continueWorkout = useCallback(() => {
@@ -594,7 +740,9 @@ export function SessionView({
 
   // --- Derived view state ---------------------------------------------------
   const segs = exercises.map((e, i) => {
-    const done = (logged[i] ?? []).length >= effSetsOf(e);
+    const sets = (logged[i] ?? []).length;
+    // Freestyle prescribes no volume, so "done" just means you logged something.
+    const done = isFreestyle ? sets > 0 : sets >= effSetsOf(e);
     if (done) return "bg-success";
     if (i === exIndex) return "bg-primary";
     return "bg-[var(--fill-track)]";
@@ -643,11 +791,15 @@ export function SessionView({
       : t.session.finish;
   const primaryAction = !targetMet ? logSet : !isLast ? goNextExercise : finish;
 
-  const nextHint = isLast
-    ? targetMet
-      ? ""
-      : t.session.skipToFinish
-    : t.session.skipExercise;
+  // Freestyle drives itself: the primary button always logs the next set, so
+  // moving on is an explicit choice rather than something the target triggers.
+  const nextHint = isFreestyle
+    ? t.session.finish
+    : isLast
+      ? targetMet
+        ? ""
+        : t.session.skipToFinish
+      : t.session.skipExercise;
 
   return (
     <div
@@ -673,7 +825,7 @@ export function SessionView({
           </button>
           <div className="flex min-w-0 flex-col">
             <span className="truncate font-display text-[17px] font-bold leading-none tracking-[0.14em] uppercase">
-              {shortDayName(view.dayName)}
+              {isFreestyle ? t.session.freestyle : shortDayName(view.dayName)}
             </span>
             <span className="mt-1 text-[10px] tracking-[0.16em] text-muted-foreground uppercase">
               {t.session.week} {view.session.weekNumber} ·{" "}
@@ -707,6 +859,37 @@ export function SessionView({
         ))}
       </div>
 
+      {/* A freestyle session opens empty — pick the first exercise to begin. */}
+      {isEmpty ? (
+        <div className="px-[22px] pt-[18px]">
+          <h1 className="font-display text-[42px] font-bold leading-[0.95] tracking-[0.01em] uppercase">
+            {t.session.freestyleEmptyTitle}
+          </h1>
+          <p className="mt-2 text-[13px] leading-snug text-muted-foreground">
+            {t.session.freestyleEmptyBody}
+          </p>
+          {pickerOpen ? (
+            <ExercisePicker
+              library={library}
+              existingIds={new Set(exercises.map((e) => e.exerciseId))}
+              title={t.session.addExercise}
+              onPick={addExercise}
+              onDone={() => setPickerOpen(false)}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="mt-5 flex h-[56px] w-full items-center justify-center rounded-[14px] bg-primary text-primary-foreground transition-transform active:scale-[0.98]"
+            >
+              <span className="truncate px-4 font-display text-[20px] font-semibold tracking-[0.14em] uppercase">
+                + {t.session.addExercise}
+              </span>
+            </button>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Exercise header — re-animates each time the exercise changes */}
       <div
         key={exIndex}
@@ -731,9 +914,22 @@ export function SessionView({
           />
         </Link>
         <p className="mt-2 text-[12px] tracking-[0.14em] text-muted-foreground uppercase">
-          {effSets} {effSets === 1 ? t.session.set : t.session.sets} ·{" "}
-          {ex.repMin}–{ex.repMax} {t.session.reps} · {t.exerciseTypes[ex.type]}
-          {isDeload ? ` · ${t.session.deload}` : ""}
+          {/* Freestyle prescribes nothing, so report what's been done instead
+              of a target that doesn't exist. */}
+          {isFreestyle ? (
+            <>
+              {cur.length}{" "}
+              {cur.length === 1 ? t.session.set : t.session.sets} ·{" "}
+              {t.exerciseTypes[ex.type]} · {t.session.freestyle}
+            </>
+          ) : (
+            <>
+              {effSets} {effSets === 1 ? t.session.set : t.session.sets} ·{" "}
+              {ex.repMin}–{ex.repMax} {t.session.reps} ·{" "}
+              {t.exerciseTypes[ex.type]}
+              {isDeload ? ` · ${t.session.deload}` : ""}
+            </>
+          )}
         </p>
         {ex.injuryNote && (
           <p className="mt-1.5 text-[12px] text-destructive">⚠ {ex.injuryNote}</p>
@@ -900,7 +1096,7 @@ export function SessionView({
           </span>
         </button>
 
-        <div className="mt-2.5 flex items-center justify-between">
+        <div className="mt-2.5 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setNoteOpen((v) => !v)}
@@ -908,17 +1104,42 @@ export function SessionView({
           >
             + {t.session.addNote}
           </button>
-          {nextHint && (
-            <button
-              type="button"
-              onClick={() => (isLast ? finish() : moveTo(exIndex + 1))}
-              className="text-[11px] tracking-[0.12em] text-muted-foreground uppercase"
-            >
-              {nextHint} →
-            </button>
-          )}
+          <div className="flex items-center gap-3.5">
+            {isFreestyle && (
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="text-[12px] text-primary"
+              >
+                + {t.session.addExercise}
+              </button>
+            )}
+            {nextHint && (
+              <button
+                type="button"
+                onClick={() =>
+                  isFreestyle || isLast ? finish() : moveTo(exIndex + 1)
+                }
+                className="text-[11px] tracking-[0.12em] text-muted-foreground uppercase"
+              >
+                {nextHint} →
+              </button>
+            )}
+          </div>
         </div>
+
+        {pickerOpen && (
+          <ExercisePicker
+            library={library}
+            existingIds={new Set(exercises.map((e) => e.exerciseId))}
+            title={t.session.addExercise}
+            onPick={addExercise}
+            onDone={() => setPickerOpen(false)}
+          />
+        )}
       </div>
+      </>
+      )}
 
       {/* Rest bottom sheet */}
       {restVisible && (

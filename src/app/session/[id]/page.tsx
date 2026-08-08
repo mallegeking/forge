@@ -4,6 +4,7 @@ import {
   getProgramDays,
   getProgramDayCounts,
   getWeekCompletions,
+  getExerciseLibrary,
   isoWeekday,
 } from "@/lib/queries";
 import { SessionView } from "@/components/session/session-view";
@@ -18,10 +19,11 @@ export default async function SessionPage({
   if (!view) notFound();
 
   // Extra context for the "Forged" receipt: weekly progress + what's next.
-  const [days, counts, weekCompletions] = await Promise.all([
+  const [days, counts, weekCompletions, library] = await Promise.all([
     getProgramDays(view.session.programId),
     getProgramDayCounts(view.session.programId),
     getWeekCompletions(),
+    getExerciseLibrary(),
   ]);
 
   const today = isoWeekday();
@@ -43,6 +45,7 @@ export default async function SessionPage({
       weekDoneAfter={weekDoneAfter}
       exerciseCount={counts.get(view.session.dayId) ?? view.exercises.length}
       nextDay={nextDay ? { name: nextDay.name, weekday: nextDay.dayOfWeek } : null}
+      library={library}
     />
   );
 }

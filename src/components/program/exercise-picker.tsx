@@ -17,6 +17,18 @@ import type { Exercise, ExerciseType } from "@/db/schema";
 // sets/reps inline afterwards.
 const DEFAULT_RX = { targetSets: 3, repMin: 8, repMax: 12 };
 
+/**
+ * What the picker knows about the chosen exercise. Handed to `onPick` so a
+ * caller can render it straight away — the exercise may have been created a
+ * moment ago (from the catalog or by hand) and so be absent from `library`.
+ */
+export type PickedExercise = {
+  name: string;
+  type: ExerciseType;
+  isBodyweightPlus: boolean;
+  defaultRestSeconds: number;
+};
+
 export function ExercisePicker({
   dayId,
   library,
@@ -30,7 +42,7 @@ export function ExercisePicker({
   existingIds: Set<string>;
   onDone: () => void;
   /** When set, selection is handed to the caller instead of adding to dayId. */
-  onPick?: (exerciseId: string) => Promise<void> | void;
+  onPick?: (exerciseId: string, meta: PickedExercise) => Promise<void> | void;
   /** Header label; defaults to "Add exercise". */
   title?: string;
 }) {
@@ -54,42 +66,51 @@ export function ExercisePicker({
     library.map((e) => e.name)
   );
 
-  const finish = async (exerciseId: string) => {
-    if (onPick) await onPick(exerciseId);
+  const finish = async (exerciseId: string, meta: PickedExercise) => {
+    if (onPick) await onPick(exerciseId, meta);
     else if (dayId)
       await addExerciseToDayAction({ dayId, exerciseId, ...DEFAULT_RX });
     onDone();
   };
 
-  const add = (exerciseId: string) => {
-    startTransition(() => finish(exerciseId));
+  const add = (e: Exercise) => {
+    startTransition(() =>
+      finish(e.id, {
+        name: e.name,
+        type: e.type,
+        isBodyweightPlus: e.isBodyweightPlus,
+        defaultRestSeconds: e.defaultRestSeconds,
+      })
+    );
+  };
+
+  /** Create a library exercise from `meta`, then hand it to the caller. */
+  const createThenFinish = (meta: PickedExercise) => {
+    if (pending) return;
+    startTransition(async () => {
+      const id = await createExerciseAction(meta);
+      await finish(id, meta);
+    });
   };
 
   const createAndAdd = () => {
     const name = newName.trim();
-    if (!name || pending) return;
-    startTransition(async () => {
-      const id = await createExerciseAction({
-        name,
-        type: newType,
-        defaultRestSeconds: restSecondsFor(newType),
-        isBodyweightPlus: newPlus,
-      });
-      await finish(id);
+    if (!name) return;
+    createThenFinish({
+      name,
+      type: newType,
+      isBodyweightPlus: newPlus,
+      defaultRestSeconds: restSecondsFor(newType),
     });
   };
 
   /** Same path as createAndAdd, with the catalog entry's details prefilled. */
   const addFromCatalog = (entry: CatalogEntry) => {
-    if (pending) return;
-    startTransition(async () => {
-      const id = await createExerciseAction({
-        name: entry.name,
-        type: entry.type,
-        defaultRestSeconds: restSecondsFor(entry.type),
-        isBodyweightPlus: entry.isBodyweightPlus ?? false,
-      });
-      await finish(id);
+    createThenFinish({
+      name: entry.name,
+      type: entry.type,
+      isBodyweightPlus: entry.isBodyweightPlus ?? false,
+      defaultRestSeconds: restSecondsFor(entry.type),
     });
   };
 
@@ -160,7 +181,7 @@ export function ExercisePicker({
               type="button"
               size="sm"
               onClick={createAndAdd}
-              disabled={pending || !newName.trim()}
+              disabled={pending || newName.trim().length === 0}
               className="flex-1"
             >
               {t.program.createAndAdd}
@@ -181,7 +202,7 @@ export function ExercisePicker({
                 <button
                   type="button"
                   disabled={pending}
-                  onClick={() => add(e.id)}
+                  onClick={() => add(e)}
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
                 >
                   <span className="truncate">{e.name}</span>

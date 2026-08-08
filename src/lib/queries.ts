@@ -12,7 +12,18 @@ import {
   progressPhotos,
   type ExerciseType,
 } from "@/db/schema";
-import { and, asc, count, desc, eq, gte, isNotNull, lt, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+} from "drizzle-orm";
 import {
   computeTrainingWeek,
   resolveDeload,
@@ -27,6 +38,11 @@ import type {
   SnapshotSession,
 } from "@/lib/coach";
 import type { StatsRow } from "@/lib/stats";
+import {
+  FREESTYLE_PROGRAM_ID,
+  FREESTYLE_RX,
+  isFreestyleProgram,
+} from "@/lib/freestyle";
 
 /** ISO weekday for a date: 1 = Monday ... 7 = Sunday. */
 export function isoWeekday(date = new Date()): number {
@@ -206,6 +222,8 @@ export type SessionView = {
     completedAt: Date | null;
     weekNumber: number;
     isDeload: boolean;
+    /** Off-plan session: exercises are chosen as you go, none prescribed. */
+    isFreestyle: boolean;
   };
   dayName: string;
   programName: string;
@@ -249,8 +267,45 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
       .where(eq(sessionTips.sessionId, sessionId)),
   ]);
 
+  // Exercises logged in this session that the day doesn't prescribe. That's
+  // every exercise in a freestyle session (its reserved day is empty by
+  // design), and also covers a lift whose prescription was removed or swapped
+  // mid-session — previously those logged sets vanished from the view.
+  const prescribed = new Set(prescriptions.map((p) => p.exerciseId));
+  const extraIds = [...new Set(logs.map((l) => l.exerciseId))].filter(
+    (id) => !prescribed.has(id)
+  );
+  const extras: DayExercise[] = [];
+  if (extraIds.length > 0) {
+    const rows = await db
+      .select()
+      .from(exercises)
+      .where(inArray(exercises.id, extraIds));
+    // Keep the order the athlete actually trained them in.
+    const firstLoggedAt = new Map(
+      extraIds.map((id) => [id, logs.findIndex((l) => l.exerciseId === id)])
+    );
+    extras.push(
+      ...rows
+        .map((e) => ({
+          // Synthetic id: there is no prescription row behind these. It's only
+          // used as a React key — prescription edits aren't offered off-plan.
+          prescriptionId: `unprescribed:${e.id}`,
+          exerciseId: e.id,
+          name: e.name,
+          type: e.type,
+          injuryNote: e.injuryNote,
+          defaultRestSeconds: e.defaultRestSeconds,
+          isBodyweightPlus: e.isBodyweightPlus,
+          orderIndex: prescriptions.length + (firstLoggedAt.get(e.id) ?? 0),
+          ...FREESTYLE_RX,
+        }))
+        .sort((a, b) => a.orderIndex - b.orderIndex)
+    );
+  }
+
   const exerciseViews = await Promise.all(
-    prescriptions.map(async (rx): Promise<SessionExerciseView> => {
+    [...prescriptions, ...extras].map(async (rx): Promise<SessionExerciseView> => {
       const loggedSets = logs
         .filter((l) => l.exerciseId === rx.exerciseId)
         .map(({ id, setNumber, weightKg, reps }) => ({
@@ -297,6 +352,7 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
       completedAt: session.completedAt,
       weekNumber: session.weekNumber,
       isDeload: session.isDeload,
+      isFreestyle: isFreestyleProgram(session.programId),
     },
     dayName: session.dayName,
     programName: session.programName,
@@ -449,11 +505,15 @@ export async function getExerciseHistory(exerciseId: string) {
 }
 
 /**
- * Every logged set of the program's completed sessions, joined to its session
- * date and exercise name/type — the flat feed the statistics page aggregates in
+ * Every logged set of every completed session, joined to its session date and
+ * exercise name/type — the flat feed the statistics page aggregates in
  * TypeScript (see `@/lib/stats`). Ordered oldest-first.
+ *
+ * Not scoped to a program: stats are about what you lifted, and a lift keeps
+ * one identity across plans. Scoping here would hide work done on another plan
+ * or in a freestyle session, and break the continuity of every chart.
  */
-export async function getStatsRows(programId: string): Promise<StatsRow[]> {
+export async function getStatsRows(): Promise<StatsRow[]> {
   return db
     .select({
       sessionId: setLogs.sessionId,
@@ -469,12 +529,7 @@ export async function getStatsRows(programId: string): Promise<StatsRow[]> {
     .from(setLogs)
     .innerJoin(workoutSessions, eq(setLogs.sessionId, workoutSessions.id))
     .innerJoin(exercises, eq(setLogs.exerciseId, exercises.id))
-    .where(
-      and(
-        eq(workoutSessions.programId, programId),
-        isNotNull(workoutSessions.completedAt)
-      )
-    )
+    .where(isNotNull(workoutSessions.completedAt))
     .orderBy(asc(workoutSessions.performedAt));
 }
 
@@ -555,8 +610,15 @@ export async function getCoachingInput(): Promise<CoachingSnapshot | null> {
     if (!byExercise.has(p.exerciseId)) byExercise.set(p.exerciseId, p);
   }
 
-  // Every logged set in this program, newest session first. One pass groups
-  // rows into per-exercise, per-session buckets while preserving that order.
+  // Every logged set of the prescribed exercises, newest session first. One
+  // pass groups rows into per-exercise, per-session buckets while preserving
+  // that order.
+  //
+  // Not scoped to the program: a lift's history follows the exercise, so
+  // training it on another plan or in a freestyle session is still training it
+  // — the coach must brief on the athlete's actual latest numbers. The
+  // prescription list above still bounds this to what the active plan trains.
+  //
   // Deload sessions are excluded: the progression flags (READY / PLATEAU) and
   // the model's read of the trend must compare normal working sessions — a
   // ~60% deload week would otherwise register as a regression and reset the
@@ -571,12 +633,7 @@ export async function getCoachingInput(): Promise<CoachingSnapshot | null> {
     })
     .from(setLogs)
     .innerJoin(workoutSessions, eq(setLogs.sessionId, workoutSessions.id))
-    .where(
-      and(
-        eq(workoutSessions.programId, program.id),
-        eq(workoutSessions.isDeload, false)
-      )
-    )
+    .where(eq(workoutSessions.isDeload, false))
     .orderBy(desc(workoutSessions.performedAt), asc(setLogs.setNumber));
 
   const sessionsByExercise = new Map<string, SnapshotSession[]>();
@@ -610,7 +667,8 @@ export async function getCoachingInput(): Promise<CoachingSnapshot | null> {
       workoutSessions,
       eq(sessionExerciseNotes.sessionId, workoutSessions.id)
     )
-    .where(eq(workoutSessions.programId, program.id))
+    // Un-scoped for the same reason as the set logs above: a note left during
+    // a freestyle or other-plan session is still the athlete talking to you.
     .orderBy(desc(workoutSessions.performedAt));
   const latestNoteByExercise = new Map<
     string,
@@ -651,11 +709,16 @@ export async function getExerciseLibrary() {
   return db.select().from(exercises).orderBy(asc(exercises.name));
 }
 
-/** All programs (active first, then newest), for the program switcher. */
+/**
+ * All programs (active first, then newest), for the program switcher. The
+ * reserved freestyle program is excluded — it holds off-plan sessions and is
+ * never something you switch to or edit.
+ */
 export async function getAllPrograms() {
   return db
     .select()
     .from(programs)
+    .where(ne(programs.id, FREESTYLE_PROGRAM_ID))
     .orderBy(desc(programs.isActive), desc(programs.createdAt));
 }
 

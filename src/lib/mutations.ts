@@ -16,6 +16,11 @@ import {
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { computeTrainingWeek, resolveDeload } from "@/lib/progression";
+import {
+  FREESTYLE_DAY_ID,
+  FREESTYLE_PROGRAM_ID,
+  FREESTYLE_PROGRAM_NAME,
+} from "@/lib/freestyle";
 
 // --- Settings (key/value app state) ---
 
@@ -85,6 +90,94 @@ export async function startOrResumeSession(dayId: string): Promise<string> {
     performedAt: now,
     weekNumber,
     isDeload,
+  });
+  return id;
+}
+
+/**
+ * Create (once) the reserved program + day that freestyle sessions hang off.
+ * Idempotent: fixed ids mean this inserts on first use and no-ops afterwards.
+ */
+async function ensureFreestyleDay(): Promise<void> {
+  const [program] = await db
+    .select({ id: programs.id })
+    .from(programs)
+    .where(eq(programs.id, FREESTYLE_PROGRAM_ID));
+  if (!program) {
+    await db.insert(programs).values({
+      id: FREESTYLE_PROGRAM_ID,
+      name: FREESTYLE_PROGRAM_NAME,
+      // Never active: it's not a plan you train, just a home for off-plan
+      // sessions. getAllPrograms filters it out of the switcher entirely.
+      isActive: false,
+    });
+  }
+
+  const [day] = await db
+    .select({ id: programDays.id })
+    .from(programDays)
+    .where(eq(programDays.id, FREESTYLE_DAY_ID));
+  if (!day) {
+    await db.insert(programDays).values({
+      id: FREESTYLE_DAY_ID,
+      programId: FREESTYLE_PROGRAM_ID,
+      name: FREESTYLE_PROGRAM_NAME,
+      // 0 is outside the ISO 1–7 range, so this day can never be picked up as
+      // "today's workout" by getDayForWeekday.
+      dayOfWeek: 0,
+      orderIndex: 0,
+    });
+  }
+}
+
+/**
+ * Start (or resume) today's freestyle session — an off-plan workout where
+ * exercises are chosen as you go. Deliberately separate from the scheduled
+ * day: training off-plan must not tick off a workout you still intend to do.
+ *
+ * The reserved day carries no prescriptions; the session's exercises are
+ * whatever gets logged into it.
+ */
+export async function startFreestyleSession(): Promise<string> {
+  await ensureFreestyleDay();
+
+  const now = new Date();
+  let startIso = await getSetting("trainingStartDate");
+  if (!startIso) {
+    startIso = now.toISOString();
+    await setSetting("trainingStartDate", startIso);
+  }
+  const weekNumber = computeTrainingWeek(new Date(startIso), now);
+
+  // Resume an unfinished freestyle session from earlier today rather than
+  // starting a second one (same rule as scheduled sessions).
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfTomorrow = new Date(startOfToday.getTime() + 24 * 60 * 60 * 1000);
+  const [existing] = await db
+    .select()
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.dayId, FREESTYLE_DAY_ID),
+        isNull(workoutSessions.completedAt),
+        gte(workoutSessions.performedAt, startOfToday),
+        lt(workoutSessions.performedAt, startOfTomorrow)
+      )
+    )
+    .orderBy(desc(workoutSessions.performedAt));
+  if (existing) return existing.id;
+
+  const id = nanoid();
+  await db.insert(workoutSessions).values({
+    id,
+    programId: FREESTYLE_PROGRAM_ID,
+    dayId: FREESTYLE_DAY_ID,
+    performedAt: now,
+    weekNumber,
+    // A freestyle workout is whatever you make it — the planned deload applies
+    // to the plan, so don't stamp these as deload sessions (which would also
+    // exclude them from progression history).
+    isDeload: false,
   });
   return id;
 }
