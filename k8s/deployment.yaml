@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge
+  namespace: forge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forge
+  template:
+    metadata:
+      labels:
+        app: forge
+    spec:
+      containers:
+        - name: forge
+          image: ghcr.io/mallegeking/forge:v1
+          ports:
+            - containerPort: 3000
+          env:
+            - name: TZ
+              value: "Europe/Berlin"
+            - name: APP_PASSCODE
+              valueFrom:
+                secretKeyRef:
+                  name: forge-secrets
+                  key: APP_PASSCODE
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: forge-data
