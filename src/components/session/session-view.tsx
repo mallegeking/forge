@@ -37,6 +37,8 @@ import {
   formatRelativeDay,
   shortDayName,
 } from "@/lib/format";
+// Pure rules only (no database imports), so safe in this client bundle.
+import { isoWeekday } from "@/lib/rotation";
 import {
   logSetAction,
   updateSetAction,
@@ -83,17 +85,13 @@ const PLACEHOLDER_EXERCISE: SessionExerciseView = {
   tip: null,
 };
 
-/** ISO weekday (1 = Mon … 7 = Sun). Local copy so this client file doesn't
-    pull the server `queries` module (and its DB imports) into the bundle. */
-function isoWeekday(date: Date): number {
-  return ((date.getDay() + 6) % 7) + 1;
-}
-
 type Highlight = {
   name: string;
   tag: string;
   kind: "PR" | "READY" | "HELD";
 };
+
+type RoundAfter = { done: number; nextDay: { name: string } | null };
 
 type Receipt = {
   volumeT: string;
@@ -106,19 +104,20 @@ type Receipt = {
 export function SessionView({
   view,
   roundTotal,
-  roundDoneAfter,
+  roundAfter,
   exerciseCount,
-  nextDay,
   library,
 }: {
   view: SessionViewData;
   /** Days in the active plan's round. */
   roundTotal: number;
-  /** Days done in the round as it will read once this session finishes. */
-  roundDoneAfter: number;
+  /**
+   * Days done in the round, and the next day, as they will read once this
+   * session finishes: with at least one set logged (its day counts), or with
+   * none (it counts for nothing). The receipt picks by its own set count.
+   */
+  roundAfter: Record<"withSets" | "withoutSets", RoundAfter>;
   exerciseCount: number;
-  /** Next day in the round once this session finishes. */
-  nextDay: { name: string } | null;
   /** Exercise library, for picking movements mid-session (freestyle). */
   library: Exercise[];
 }) {
@@ -724,6 +723,8 @@ export function SessionView({
 
   // --- Receipt screen -------------------------------------------------------
   if (screen === "done" && receipt) {
+    const after =
+      receipt.totalSets > 0 ? roundAfter.withSets : roundAfter.withoutSets;
     return (
       <ReceiptScreen
         dayName={view.dayName}
@@ -731,9 +732,9 @@ export function SessionView({
         weekday={weekday}
         receipt={receipt}
         exerciseCount={exerciseCount}
-        roundDone={Math.min(roundDoneAfter, roundTotal)}
+        roundDone={Math.min(after.done, roundTotal)}
         roundTotal={roundTotal}
-        nextDay={nextDay}
+        nextDay={after.nextDay}
         onDone={() => router.push("/")}
         onContinue={continueWorkout}
       />
@@ -1669,7 +1670,7 @@ function ReceiptScreen({
               </span>
             )}
             <span className="text-[13px] font-semibold">
-              {roundDone} {t.session.of} {roundTotal} {t.receipt.sessionsDone}
+              {roundDone} {t.session.of} {roundTotal} {t.receipt.daysDone}
             </span>
           </div>
           <div

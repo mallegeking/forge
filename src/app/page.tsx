@@ -201,7 +201,9 @@ export default async function Home() {
         </p>
         <h1 className="mt-2 font-display text-[56px] font-bold leading-[0.92] tracking-[0.01em] uppercase">
           {forgedName ??
-            (state.isRestDay || !nextName ? t.home.restDayTitle : nextName)}
+            (state.isRestDay
+              ? t.home.restDayTitle
+              : (nextName ?? t.home.noPlanDaysTitle))}
         </h1>
         {!forgedName && (
           <p className="mt-2.5 text-[12px] tracking-[0.18em] text-muted-foreground uppercase">
@@ -211,7 +213,7 @@ export default async function Home() {
                   ? `${joinWords(t.home.restNoTraining, t.home.restNextUp, nextName)}.`
                   : t.home.restNoTraining;
               }
-              if (!nextDay) return t.home.restDayBody;
+              if (!nextDay) return t.home.noPlanDaysBody;
               const n = counts.get(nextDay.id) ?? 0;
               return [
                 `${n} ${n === 1 ? t.home.exercise : t.home.exercises}`,

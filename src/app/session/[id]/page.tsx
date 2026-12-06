@@ -4,8 +4,7 @@ import {
   getProgramDayCounts,
   getExerciseLibrary,
 } from "@/lib/queries";
-import { getRoundState, parseIntSetting, ROUND_KEYS } from "@/lib/round";
-import { getSetting } from "@/lib/settings-store";
+import { getRoundState } from "@/lib/round";
 import { progressAfterSession } from "@/lib/rotation";
 import { SessionView } from "@/components/session/session-view";
 
@@ -19,30 +18,33 @@ export default async function SessionPage({
   if (!view) notFound();
 
   // Extra context for the "Forged" receipt: round progress + what's next.
-  const [state, storedRaw, counts, library] = await Promise.all([
+  const [state, counts, library] = await Promise.all([
     getRoundState(),
-    getSetting(ROUND_KEYS.current),
     getProgramDayCounts(view.session.programId),
     getExerciseLibrary(),
   ]);
 
-  // Progress and next day as they will read once THIS session completes.
-  const { doneCount, next } = progressAfterSession({
-    days: state.days,
-    round: state.round,
-    doneDayIds: state.doneDayIds,
-    storedRound: parseIntSetting(storedRaw, 1),
-    session: view.session,
-  });
-  const nextDay = next ? state.days.find((d) => d.id === next.id) : null;
+  // Progress and next day as they will read once THIS session completes —
+  // both ways, since sets are logged after this render: the receipt picks by
+  // the set count it finishes with (a session with no sets counts nothing).
+  const after = (setCount: number) => {
+    const { doneCount, next } = progressAfterSession({
+      days: state.days,
+      round: state.round,
+      doneDayIds: state.doneDayIds,
+      storedRound: state.storedRound,
+      session: { ...view.session, setCount },
+    });
+    const nextDay = next ? state.days.find((d) => d.id === next.id) : null;
+    return { done: doneCount, nextDay: nextDay ? { name: nextDay.name } : null };
+  };
 
   return (
     <SessionView
       view={view}
       roundTotal={state.days.length}
-      roundDoneAfter={doneCount}
+      roundAfter={{ withSets: after(1), withoutSets: after(0) }}
       exerciseCount={counts.get(view.session.dayId) ?? view.exercises.length}
-      nextDay={nextDay ? { name: nextDay.name } : null}
       library={library}
     />
   );

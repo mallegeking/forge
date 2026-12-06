@@ -16,14 +16,13 @@ import { and, asc, count, desc, eq, gte, inArray, isNull, lt, max } from "drizzl
 import { nanoid } from "nanoid";
 import { computeTrainingWeek } from "@/lib/progression";
 import { getSetting, setSetting } from "@/lib/settings-store";
-import { ROUND_KEYS, ensureRoundCurrent } from "@/lib/round";
 import {
-  formatRestWeekdays,
-  isRestDay,
-  isoWeekday,
-  mayStartSession,
-  parseRestWeekdays,
-} from "@/lib/rotation";
+  ROUND_KEYS,
+  ensureRoundCurrent,
+  getStoredRound,
+  isRestDayAt,
+} from "@/lib/round";
+import { formatRestWeekdays, mayStartSession } from "@/lib/rotation";
 import {
   FREESTYLE_DAY_ID,
   FREESTYLE_PROGRAM_ID,
@@ -181,12 +180,6 @@ export async function startFreestyleSession(): Promise<string | null> {
   return id;
 }
 
-/** Today is one of the athlete's rest weekdays. */
-async function isRestDayAt(now: Date): Promise<boolean> {
-  const rest = parseRestWeekdays(await getSetting(ROUND_KEYS.restWeekdays));
-  return isRestDay(isoWeekday(now), rest);
-}
-
 /**
  * Training week for a session created now, seeding the training start date the
  * very first time (that's when week counting begins).
@@ -208,8 +201,7 @@ async function currentTrainingWeek(now: Date): Promise<number> {
  */
 export async function resetTrainingProgress() {
   await setSetting("trainingStartDate", new Date().toISOString());
-  const stored = Number(await getSetting(ROUND_KEYS.current));
-  const current = Number.isInteger(stored) && stored >= 1 ? stored : 1;
+  const current = await getStoredRound();
   await setSetting(ROUND_KEYS.current, String(current + 1));
   await setSetting(ROUND_KEYS.base, String(current));
   await setSetting(ROUND_KEYS.postponed, "");
@@ -220,9 +212,14 @@ export async function setRestWeekdays(weekdays: number[]) {
   await setSetting(ROUND_KEYS.restWeekdays, formatRestWeekdays(weekdays));
 }
 
-/** Skip the deload for the current round (recorded against that round). */
+/**
+ * Skip the deload for the current round (recorded against that round). Refused
+ * (no-op) once a deload session of the round exists, so a stale page cannot
+ * leave the round half-deloaded.
+ */
 export async function postponeDeload() {
-  const { round } = await ensureRoundCurrent();
+  const { round, deloadStarted } = await ensureRoundCurrent();
+  if (deloadStarted) return;
   await setSetting(ROUND_KEYS.postponed, String(round));
 }
 
@@ -469,6 +466,9 @@ export async function reorderPrescription(id: string, direction: "up" | "down") 
  * used (days run in plan order), so it gets the constant 0.
  */
 export async function addProgramDay(input: { programId: string; name: string }) {
+  // A new day of the active plan would make a complete round read as open
+  // again: persist the move to the next round first.
+  await ensureRoundCurrent();
   // After the last day rather than at the day count: removing a middle day
   // leaves a gap, and the count would then tie with the last day's index.
   const [{ last }] = await db
@@ -654,6 +654,9 @@ export async function duplicateProgram(id: string, name?: string) {
 }
 
 export async function archiveProgram(id: string) {
+  // Archiving the active plan leaves no plan days, which would make a complete
+  // round read as open again: persist the move to the next round first.
+  await ensureRoundCurrent();
   await db
     .update(programs)
     .set({ isActive: false, archivedAt: new Date(), updatedAt: new Date() })
@@ -667,8 +670,13 @@ export async function restoreProgram(id: string) {
     .where(eq(programs.id, id));
 }
 
-/** Make one program the single active program (deactivates and un-archives it). */
+/**
+ * Make one program the single active program (deactivates and un-archives it).
+ * The round is measured against the active plan's days, so a complete round
+ * is moved on first; otherwise the new plan's undone days would reopen it.
+ */
 export async function setActiveProgram(id: string) {
+  await ensureRoundCurrent();
   await db.update(programs).set({ isActive: false });
   await db
     .update(programs)

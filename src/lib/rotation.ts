@@ -33,13 +33,14 @@ export type ResolvedRound = {
 };
 
 /**
- * A session counts as done once it is finished, or — for a forgotten finish —
- * once its local calendar day has passed with at least one set logged. An
- * empty session never counts, however old.
+ * A session counts as done only with at least one logged set: at once when it
+ * is finished, or — for a forgotten finish — once its local calendar day has
+ * passed. A session with no logged sets never counts, finished or not.
  */
 export function isSessionDone(s: RoundSession, now: Date): boolean {
+  if (s.setCount < 1) return false;
   if (s.completedAt) return true;
-  return startOfDay(s.performedAt) < startOfDay(now) && s.setCount >= 1;
+  return startOfDay(s.performedAt) < startOfDay(now);
 }
 
 /** Ids of `days` with at least one done session; foreign day ids are ignored. */
@@ -128,29 +129,43 @@ export function displayRoundOf(
 }
 
 /**
- * Plan progress and the next day as they read once `session` counts as done,
- * for the finish receipt. Counting by day id keeps a re-done day from adding
- * one. When that completes the round, the next day is the plan's first.
+ * Plan progress and the next day as they read once `session` is finished, for
+ * the finish receipt. Finished with at least one set, the session's day counts
+ * as done; counting by day id keeps a re-done day from adding one. When that
+ * completes the round, the next day is the plan's first. Finished with no
+ * sets, it counts for nothing (see isSessionDone) and the round state is taken
+ * as is.
  *
  * A freestyle session, a session of another plan or of an older round
  * completes no day of the current round, so the round state is taken as is.
  * One exception: when the stored round is complete but not yet advanced, the
- * round state already describes the next round; a session of the stored round
- * then reads its own round as complete.
+ * round state already describes the next round; a plan session of the stored
+ * round then reads its own round as complete (complete without it, so whatever
+ * its set count).
  *
  * @param input.round, input.doneDayIds From the current round state.
  * @param input.storedRound The round persisted in settings.
+ * @param input.session.setCount Sets logged in the session when it finishes.
  */
 export function progressAfterSession(input: {
   days: RoundDay[];
   round: number;
   doneDayIds: Set<string>;
   storedRound: number;
-  session: { dayId: string; roundNumber: number | null; isFreestyle: boolean };
+  session: {
+    dayId: string;
+    roundNumber: number | null;
+    isFreestyle: boolean;
+    setCount: number;
+  };
 }): { doneCount: number; next: RoundDay | null } {
   const { days, round, doneDayIds, storedRound, session } = input;
   let done = doneDayIds;
-  if (!session.isFreestyle && session.roundNumber === round) {
+  if (
+    !session.isFreestyle &&
+    session.roundNumber === round &&
+    session.setCount >= 1
+  ) {
     done = new Set(doneDayIds).add(session.dayId);
   } else if (
     !session.isFreestyle &&
@@ -205,16 +220,67 @@ export function mayStartSession(
   return !isRest || hasResumableSession;
 }
 
+type WeekdayDay = { id: string; dayOfWeek: number; orderIndex: number };
+
 /**
  * Plan order derived from the old weekday layout: by weekday, ties broken by
- * the previous order, renumbered from 0.
+ * the previous order, renumbered from 0. Days without a weekday (0, added in
+ * the new editor) come after the weekday days, in their previous order.
  */
 export function resequenceByWeekday(
-  days: { id: string; dayOfWeek: number; orderIndex: number }[]
+  days: WeekdayDay[]
 ): { id: string; orderIndex: number }[] {
+  const slot = (d: WeekdayDay) =>
+    d.dayOfWeek >= 1 && d.dayOfWeek <= 7 ? d.dayOfWeek : 8;
   return [...days]
-    .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.orderIndex - b.orderIndex)
+    .sort((a, b) => slot(a) - slot(b) || a.orderIndex - b.orderIndex)
     .map((d, i) => ({ id: d.id, orderIndex: i }));
+}
+
+/**
+ * One plan's cutover: its new day order, and whether the order of its days
+ * changes. Renumbering alone (a gap left by a removed day) is no change.
+ */
+export function cutoverPlanOrder(days: WeekdayDay[]): {
+  order: { id: string; orderIndex: number }[];
+  changed: boolean;
+} {
+  const order = resequenceByWeekday(days);
+  const before = [...days].sort((a, b) => a.orderIndex - b.orderIndex);
+  const changed = order.some((d, i) => d.id !== before[i].id);
+  return { order, changed };
+}
+
+/**
+ * Whether the cutover may run, and the round it sets: the current training
+ * week. Refused when the database has already been used in rounds in a way
+ * the cutover would undo: the round counter was restarted ("Restart at round
+ * 1" leaves a base other than 0), or it is already past the training week
+ * (setting it back would reuse round numbers that sessions carry).
+ *
+ * @param input.currentRound, input.roundBase Stored settings; null when unset.
+ * @param input.week The training week the cutover would make the round.
+ */
+export function cutoverDecision(input: {
+  currentRound: string | null;
+  roundBase: string | null;
+  week: number;
+}): { ok: true; round: number } | { ok: false; reason: string } {
+  const { currentRound, roundBase, week } = input;
+  if (roundBase !== null && Number(roundBase) !== 0) {
+    return {
+      ok: false,
+      reason: `the round counter was restarted ("Restart at round 1"; roundBase is ${roundBase}).`,
+    };
+  }
+  const current = Number(currentRound);
+  if (currentRound !== null && Number.isInteger(current) && current > week) {
+    return {
+      ok: false,
+      reason: `the stored round ${current} is already past training week ${week}.`,
+    };
+  }
+  return { ok: true, round: week };
 }
 
 /** Whole local calendar days from `earlier` to `now`, ignoring time of day. */

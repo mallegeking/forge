@@ -63,14 +63,33 @@ Open [http://localhost:3000](http://localhost:3000) and unlock with your `APP_PA
 
 ### Upgrading to rounds
 
-Forge now counts your plan in rounds instead of calendar weeks. A fresh install needs nothing extra. If you already have training history, move it over once:
+Forge now counts your plan in rounds instead of calendar weeks. A fresh install needs nothing extra. If you already have training history, move it over once.
 
-1. Back up the database.
-2. Run `npm run db:push` and check that the only change offered is adding `round_number` to `workout_sessions`.
-3. Deploy the new version.
-4. Run `npm run db:cutover` once, in the same timezone the app runs in, before your first workout on the new version.
+Both commands below work on the database named by `TURSO_DATABASE_URL` (with `TURSO_AUTH_TOKEN` for Turso). With neither set they silently work on a local `local.db` file in the current folder, so make sure they point at your real database. In the Docker Compose setup below, the `db-tools` service sets both the database (`data/local.db`) and the app's timezone for you. Rebuild it first, since `docker compose up --build` skips it:
 
-The cutover makes your current training week the current round, puts this week's sessions into it, and orders each plan's days by their old weekdays. Running it again does nothing. With Docker, rebuild the tools image first (`docker compose build db-tools`, since `up --build` skips it), then run the commands through `db-tools` as in the setup below. That container does not set a timezone, so pass the app's one for the cutover, for example `docker compose run --rm -e TZ=Europe/Berlin db-tools npm run db:cutover` (use your `TZ` if you set one).
+```bash
+docker compose build db-tools
+```
+
+1. Back up the database. With Docker Compose, copy `data/local.db`.
+2. Apply the schema change, and check it before you confirm:
+
+   ```bash
+   docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
+   ```
+
+   It prints the statements it is about to run and waits for your answer (it needs a terminal, which `docker compose run` provides). The only statement must be ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``. If it offers anything else, answer "No, abort" and stop.
+3. Deploy the new version (`docker compose up -d --build`).
+4. Run the cutover once, in the app's timezone (the week boundary is local time; `db-tools` has the app's `TZ`), before you use the new version at all: no workout, no plan edit, no "Restart at round 1". It re-orders each plan's days from their old weekdays and sets the round from your calendar training week, so anything done in the new version before it would be undone or mixed up.
+
+   ```bash
+   docker compose run --rm db-tools npm run db:cutover
+   ```
+
+   Its first line names the database it works on (`Database: /app/data/local.db` in Docker Compose); check that it is the one you mean. It then lists each plan and whether its day order changed, and ends with the round it set, for example `Rotation cutover complete: round 27, …`.
+5. Open the app and check that home shows that round number, not "Round 1".
+
+Running the cutover again does nothing. If the database has already been used in rounds in a way the cutover would undo (after "Restart at round 1", or with a round counter past your training week), it refuses and changes nothing.
 
 If you skip step 4 the app still works: it starts at round 1 with nothing done, and the deload rhythm restarts from there.
 

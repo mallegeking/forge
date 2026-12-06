@@ -79,7 +79,9 @@ export const en = {
     startWorkout: "Start workout",
     freestyleWorkout: "Freestyle workout",
     restDayTitle: "Rest day",
-    restDayBody: "Recover well — or pick a session below to train anyway.",
+    // The active plan has no days yet (not a rest day).
+    noPlanDaysTitle: "No days yet",
+    noPlanDaysBody: "No training days in this plan yet. Add one in the program editor.",
     // Rest weekday: "No training today. Next up: Legs A."
     restNoTraining: "No training today.",
     restNextUp: "Next up:",
@@ -415,7 +417,8 @@ export const en = {
     kgNext: "KG next",
     held: "Held",
     kg: "KG",
-    sessionsDone: "sessions done",
+    // "2 of 5 days done": plan days done in the round
+    daysDone: "days done",
     next: "Next",
     done: "Done",
     min: "min",

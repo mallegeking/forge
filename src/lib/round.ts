@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { db } from "@/db";
 import {
   programs,
@@ -45,6 +46,8 @@ export const ROUND_KEYS = {
 
 export type RoundState = {
   round: number;
+  /** The round persisted in settings; `round` is one more once it is complete. */
+  storedRound: number;
   displayRound: number;
   /** The active plan's days in order; [] without an active plan. */
   days: ProgramDay[];
@@ -62,11 +65,17 @@ export type RoundState = {
   nextDayLastTrainedDaysAgo: number | null;
 };
 
-/** Where the athlete stands in the rotation. Read-only. */
-export async function getRoundState(now = new Date()): Promise<RoundState> {
-  const { state } = await loadRound(now);
-  return state;
-}
+/**
+ * Where the athlete stands in the rotation. Read-only. Memoised per request
+ * (React `cache`), so a page and the queries it calls read it once; mutations
+ * use ensureRoundCurrent, which always reads afresh.
+ */
+export const getRoundState = cache(
+  async (now?: Date): Promise<RoundState> => {
+    const { state } = await loadRound(now ?? new Date());
+    return state;
+  }
+);
 
 /**
  * Like getRoundState, but when the stored round is complete it persists the
@@ -93,13 +102,12 @@ export async function startNewRound(): Promise<void> {
 async function loadRound(
   now: Date
 ): Promise<{ state: RoundState; resolved: ResolvedRound }> {
-  const [currentRaw, baseRaw, postponedRound, restRaw] = await Promise.all([
-    getSetting(ROUND_KEYS.current),
+  const [storedRound, baseRaw, postponedRound, restDay] = await Promise.all([
+    getStoredRound(),
     getSetting(ROUND_KEYS.base),
     getSetting(ROUND_KEYS.postponed),
-    getSetting(ROUND_KEYS.restWeekdays),
+    isRestDayAt(now),
   ]);
-  const storedRound = parseIntSetting(currentRaw, 1);
   const base = parseIntSetting(baseRaw, 0);
 
   const [days, sessions, trainedTodayDayName] = await Promise.all([
@@ -124,18 +132,34 @@ async function loadRound(
 
   const state: RoundState = {
     round: resolved.round,
+    storedRound,
     displayRound: resolved.displayRound,
     days,
     doneDayIds: resolved.doneDayIds,
     nextDay,
     isDeload: resolved.isDeload,
     deloadStarted: resolved.deloadStarted,
-    isRestDay: isRestDay(isoWeekday(now), parseRestWeekdays(restRaw)),
+    isRestDay: restDay,
     trainedToday: trainedTodayDayName !== null,
     trainedTodayDayName,
     nextDayLastTrainedDaysAgo: lastTrained ? daysBetween(lastTrained, now) : null,
   };
   return { state, resolved };
+}
+
+/**
+ * The round persisted in settings, the one reader for it. Unset, unparseable
+ * or below 1 reads as 1.
+ */
+export async function getStoredRound(): Promise<number> {
+  const n = parseIntSetting(await getSetting(ROUND_KEYS.current), 1);
+  return n >= 1 ? n : 1;
+}
+
+/** `now` falls on one of the athlete's rest weekdays. */
+export async function isRestDayAt(now: Date): Promise<boolean> {
+  const rest = parseRestWeekdays(await getSetting(ROUND_KEYS.restWeekdays));
+  return isRestDay(isoWeekday(now), rest);
 }
 
 /** Missing or unparseable values fall back to the default. */
@@ -202,8 +226,9 @@ async function selectSessionsWithSetCounts(
 }
 
 /**
- * Day name of the latest completed plan (non-freestyle) session started
- * today, or null when there is none.
+ * Day name of the latest plan (non-freestyle) session started today that is
+ * done — finished with at least one set (isSessionDone) — or null when there
+ * is none. A session finished with no sets is skipped, not just the latest.
  */
 async function completedPlanDayNameToday(now: Date): Promise<string | null> {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -212,19 +237,21 @@ async function completedPlanDayNameToday(now: Date): Promise<string | null> {
     now.getMonth(),
     now.getDate() + 1
   );
-  const [row] = await db
-    .select({ dayName: programDays.name })
-    .from(workoutSessions)
-    .innerJoin(programDays, eq(workoutSessions.dayId, programDays.id))
-    .where(
-      and(
-        ne(workoutSessions.programId, FREESTYLE_PROGRAM_ID),
-        isNotNull(workoutSessions.completedAt),
-        gte(workoutSessions.performedAt, startOfToday),
-        lt(workoutSessions.performedAt, startOfTomorrow)
-      )
-    )
-    .orderBy(desc(workoutSessions.performedAt))
-    .limit(1);
-  return row?.dayName ?? null;
+  const sessions = await selectSessionsWithSetCounts(
+    and(
+      ne(workoutSessions.programId, FREESTYLE_PROGRAM_ID),
+      isNotNull(workoutSessions.completedAt),
+      gte(workoutSessions.performedAt, startOfToday),
+      lt(workoutSessions.performedAt, startOfTomorrow)
+    )!
+  );
+  const latest = sessions
+    .filter((s) => isSessionDone(s, now))
+    .sort((a, b) => b.performedAt.getTime() - a.performedAt.getTime())[0];
+  if (!latest) return null;
+  const [day] = await db
+    .select({ name: programDays.name })
+    .from(programDays)
+    .where(eq(programDays.id, latest.dayId));
+  return day?.name ?? null;
 }

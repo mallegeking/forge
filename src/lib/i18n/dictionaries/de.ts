@@ -80,7 +80,9 @@ export const de: Dictionary = {
     startWorkout: "Training starten",
     freestyleWorkout: "Freies Training",
     restDayTitle: "Ruhetag",
-    restDayBody: "Erhol dich gut — oder wähle unten ein Training aus.",
+    // Der aktive Plan hat noch keine Tage (kein Ruhetag).
+    noPlanDaysTitle: "Noch keine Tage",
+    noPlanDaysBody: "Dieser Plan hat noch keine Trainingstage. Füge im Programm-Editor einen hinzu.",
     // Ruhetag: „Heute kein Training. Als Nächstes: Legs A."
     restNoTraining: "Heute kein Training.",
     restNextUp: "Als Nächstes:",
@@ -418,7 +420,8 @@ export const de: Dictionary = {
     kgNext: "KG nächstes Mal",
     held: "Gehalten",
     kg: "KG",
-    sessionsDone: "Einheiten erledigt",
+    // „2 von 5 Tagen erledigt": erledigte Plantage der Runde
+    daysDone: "Tagen erledigt",
     next: "Weiter",
     done: "Fertig",
     min: "Min",
