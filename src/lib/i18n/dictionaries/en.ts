@@ -71,15 +71,26 @@ export const en = {
     settings: "Settings",
     statistics: "Statistics",
     today: "Today",
-    week: "Week",
-    deloadNotice: "Deload week — lighter loads, fewer sets.",
-    postpone: "Skip this week",
+    round: "Round",
+    deloadNotice: "Deload round — lighter loads, fewer sets.",
+    postpone: "Skip this round",
     exercises: "exercises",
     exercise: "exercise",
     startWorkout: "Start workout",
     freestyleWorkout: "Freestyle workout",
     restDayTitle: "Rest day",
     restDayBody: "Recover well — or pick a session below to train anyway.",
+    // Rest weekday: "No training today. Next up: Legs A."
+    restNoTraining: "No training today.",
+    restNextUp: "Next up:",
+    // After today's session: "Next: Legs A"
+    nextAfterToday: "Next:",
+    // Sub-line: "last trained 3 days ago" / "… 1 day ago"
+    lastTrainedPrefix: "last trained",
+    lastTrainedDays: "days ago",
+    lastTrainedDay: "day ago",
+    lastTrainedToday: "last trained today",
+    notTrainedYet: "not trained yet",
     coachTitle: "Ask your coach",
     coachSubtitle: "AI advice from your training history",
     bodyweightTitle: "Bodyweight",
@@ -106,14 +117,24 @@ export const en = {
     thisWeek: "this week",
     proteinTarget: "Daily protein target",
     proteinBasis: "based on",
-    theWeek: "The week",
-    weekDone: "done",
+    thisRound: "This round",
+    roundDone: "done",
     done: "Done",
-    todayTag: "Today",
-    restDayEyebrow: "Rest day",
-    // Confirm before starting a session for a day other than today.
-    trainAnywayPrefix: "Start",
-    trainAnywayMid: "now? Scheduled for",
+    nextTag: "Next",
+    // Confirms on the round rail, joined with spaces (empty parts dropped):
+    // "Start Pull now? Next up is Legs A."
+    // "Start Legs A now? You already trained today."
+    // "Start Push again? It is already done this round."
+    startNowPrefix: "Start",
+    startNowSuffix: "now?",
+    nextUpIsPrefix: "Next up is",
+    nextUpIsSuffix: "",
+    alreadyTrainedToday: "You already trained today.",
+    startAgainPrefix: "Start",
+    startAgainSuffix: "again? It is already done this round.",
+    newRound: "Start a new round",
+    newRoundConfirm:
+      "Start a new round? Days not done in this round are dropped.",
   },
 
   settings: {

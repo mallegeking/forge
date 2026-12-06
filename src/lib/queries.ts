@@ -772,7 +772,6 @@ export async function getHomeLedger(): Promise<HomeLedger | null> {
       performedAt: workoutSessions.performedAt,
       completedAt: workoutSessions.completedAt,
       dayName: programDays.name,
-      weekday: programDays.dayOfWeek,
     })
     .from(workoutSessions)
     .innerJoin(programDays, eq(workoutSessions.dayId, programDays.id))
@@ -866,7 +865,8 @@ export async function getHomeLedger(): Promise<HomeLedger | null> {
 
   return {
     dayName: session.dayName,
-    weekday: session.weekday,
+    // The weekday the session actually happened on, not the day's plan slot.
+    weekday: isoWeekday(session.performedAt),
     performedAt: session.performedAt,
     volumeKg,
     durationMin,

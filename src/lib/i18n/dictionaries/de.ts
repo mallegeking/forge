@@ -72,15 +72,26 @@ export const de: Dictionary = {
     settings: "Einstellungen",
     statistics: "Statistiken",
     today: "Heute",
-    week: "Woche",
-    deloadNotice: "Deload-Woche — leichtere Gewichte, weniger Sätze.",
-    postpone: "Diese Woche auslassen",
+    round: "Runde",
+    deloadNotice: "Deload-Runde — leichtere Gewichte, weniger Sätze.",
+    postpone: "Diese Runde auslassen",
     exercises: "Übungen",
     exercise: "Übung",
     startWorkout: "Training starten",
     freestyleWorkout: "Freies Training",
     restDayTitle: "Ruhetag",
     restDayBody: "Erhol dich gut — oder wähle unten ein Training aus.",
+    // Ruhetag: „Heute kein Training. Als Nächstes: Legs A."
+    restNoTraining: "Heute kein Training.",
+    restNextUp: "Als Nächstes:",
+    // Nach der heutigen Einheit: „Als Nächstes: Legs A"
+    nextAfterToday: "Als Nächstes:",
+    // Unterzeile: „zuletzt vor 3 Tagen" / „… vor 1 Tag"
+    lastTrainedPrefix: "zuletzt vor",
+    lastTrainedDays: "Tagen",
+    lastTrainedDay: "Tag",
+    lastTrainedToday: "zuletzt heute",
+    notTrainedYet: "noch nicht trainiert",
     coachTitle: "Frag deinen Coach",
     coachSubtitle: "KI-Tipps aus deiner Trainingshistorie",
     bodyweightTitle: "Körpergewicht",
@@ -107,14 +118,25 @@ export const de: Dictionary = {
     thisWeek: "diese Woche",
     proteinTarget: "Tägliches Proteinziel",
     proteinBasis: "basierend auf",
-    theWeek: "Die Woche",
-    weekDone: "erledigt",
+    thisRound: "Diese Runde",
+    roundDone: "erledigt",
     done: "Fertig",
-    todayTag: "Heute",
-    restDayEyebrow: "Ruhetag",
-    // Bestätigung, bevor eine Einheit an einem anderen Tag gestartet wird.
-    trainAnywayPrefix: "Jetzt",
-    trainAnywayMid: "starten? Geplant für",
+    nextTag: "Dran",
+    // Bestätigungen in der Rundenleiste, mit Leerzeichen verbunden (leere
+    // Teile entfallen):
+    // „Pull jetzt starten? Als Nächstes wäre Legs A dran."
+    // „Legs A jetzt starten? Du hast heute schon trainiert."
+    // „Push noch einmal starten? In dieser Runde schon erledigt."
+    startNowPrefix: "",
+    startNowSuffix: "jetzt starten?",
+    nextUpIsPrefix: "Als Nächstes wäre",
+    nextUpIsSuffix: "dran",
+    alreadyTrainedToday: "Du hast heute schon trainiert.",
+    startAgainPrefix: "",
+    startAgainSuffix: "noch einmal starten? In dieser Runde schon erledigt.",
+    newRound: "Neue Runde starten",
+    newRoundConfirm:
+      "Neue Runde starten? Nicht erledigte Tage dieser Runde entfallen.",
   },
 
   settings: {
