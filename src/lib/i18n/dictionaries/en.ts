@@ -143,12 +143,14 @@ export const en = {
     language: "Language",
     languageHint: "Choose the app and AI coach language.",
     training: "Training",
-    currentWeek: "Currently in week",
-    resetWeek: "Restart at week 1",
+    currentRound: "Currently in round",
+    resetRound: "Restart at round 1",
     resetHint:
-      "Resets the week counter and deload cadence. Logged sessions and weights are kept.",
+      "Starts counting rounds again from 1. Your logged sessions and weights stay.",
     resetConfirm:
-      "Restart the program at week 1? Your logged sessions and weights are kept.",
+      "Restart at round 1? This also shifts when the next deload round comes.",
+    restDays: "Rest days",
+    restDaysHint: "No workout can be started on these days.",
   },
 
   coach: {
@@ -301,7 +303,6 @@ export const en = {
     create: "Create",
     newProgram: "New program",
     dayName: "Day name",
-    dayOfWeek: "Day of week",
     addExercise: "Add exercise",
     removeDay: "Remove day",
     confirmRemoveDay: "Remove",
@@ -309,6 +310,8 @@ export const en = {
     noExercises: "No exercises yet.",
     moveUp: "Move up",
     moveDown: "Move down",
+    moveDayUp: "Move day up",
+    moveDayDown: "Move day down",
     remove: "Remove",
     setsLabel: "sets",
     minRepsLabel: "min reps",

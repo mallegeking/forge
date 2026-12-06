@@ -181,6 +181,15 @@ export function parseRestWeekdays(value: string | null): Set<number> {
   return rest;
 }
 
+/**
+ * The stored form of a rest-weekday selection: integers 1–7, sorted and
+ * de-duplicated, joined by ",". Anything else is dropped; none stores "".
+ */
+export function formatRestWeekdays(weekdays: number[]): string {
+  const valid = weekdays.filter((n) => Number.isInteger(n) && n >= 1 && n <= 7);
+  return [...new Set(valid)].sort((a, b) => a - b).join(",");
+}
+
 export function isRestDay(weekday: number, rest: Set<number>): boolean {
   return rest.has(weekday);
 }

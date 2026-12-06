@@ -31,7 +31,7 @@ import {
   updateExerciseAction,
   addProgramDayAction,
   renameDayAction,
-  setDayOfWeekAction,
+  reorderDayAction,
   removeDayAction,
   renameProgramAction,
   createProgramAction,
@@ -43,23 +43,20 @@ import {
 
 export type DayBlock = { day: ProgramDay; exercises: DayExercise[] };
 
-const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
-
-/** ISO weekday for today: 1 = Monday … 7 = Sunday. */
-function todayWeekday(): number {
-  return ((new Date().getDay() + 6) % 7) + 1;
-}
-
 export function ProgramEditor({
   program,
   programs,
   days,
   library,
+  nextDayId,
 }: {
   program: Program;
   programs: Program[];
+  /** In plan order. */
   days: DayBlock[];
   library: Exercise[];
+  /** The round's next day, which starts expanded; null for none. */
+  nextDayId: string | null;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -133,25 +130,23 @@ export function ProgramEditor({
 
         {editing ? (
           <div className="flex flex-col gap-4">
-            {days.map(({ day, exercises }) => (
+            {days.map(({ day, exercises }, i) => (
               <EditableDay
                 key={day.id}
                 day={day}
                 exercises={exercises}
                 library={library}
+                isFirst={i === 0}
+                isLast={i === days.length - 1}
               />
             ))}
-            <AddDay programId={program.id} nextWeekday={nextFreeWeekday(days)} />
+            <AddDay programId={program.id} />
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            <CollapsibleDays days={days} />
+            <CollapsibleDays days={days} nextDayId={nextDayId} />
             {/* Adding from view mode flips into edit so the day can be named. */}
-            <AddDay
-              programId={program.id}
-              nextWeekday={nextFreeWeekday(days)}
-              onAdded={() => setEditing(true)}
-            />
+            <AddDay programId={program.id} onAdded={() => setEditing(true)} />
           </div>
         )}
       </div>
@@ -161,13 +156,18 @@ export function ProgramEditor({
 
 // --- View mode: collapsible day rows ----------------------------------------
 
-function CollapsibleDays({ days }: { days: DayBlock[] }) {
+function CollapsibleDays({
+  days,
+  nextDayId,
+}: {
+  days: DayBlock[];
+  nextDayId: string | null;
+}) {
   const t = useT();
-  // Today's training day starts expanded — it's the one you came to check.
-  const [openIds, setOpenIds] = useState<Set<string>>(() => {
-    const today = days.find((d) => d.day.dayOfWeek === todayWeekday());
-    return new Set(today ? [today.day.id] : []);
-  });
+  // The round's next day starts expanded — it's the one you came to check.
+  const [openIds, setOpenIds] = useState<Set<string>>(
+    () => new Set(nextDayId ? [nextDayId] : [])
+  );
 
   const toggle = (id: string) =>
     setOpenIds((prev) => {
@@ -179,7 +179,7 @@ function CollapsibleDays({ days }: { days: DayBlock[] }) {
 
   return (
     <div className="flex flex-col gap-2">
-      {days.map(({ day, exercises }) => {
+      {days.map(({ day, exercises }, i) => {
         const open = openIds.has(day.id);
         return (
           <div
@@ -200,7 +200,7 @@ function CollapsibleDays({ days }: { days: DayBlock[] }) {
                     open ? "text-primary" : "text-muted-foreground"
                   }`}
                 >
-                  {t.weekdaysShort[day.dayOfWeek]}
+                  {i + 1}
                 </span>
                 <span className="truncate font-display text-[19px] font-semibold tracking-[0.06em] uppercase">
                   {day.name}
@@ -473,10 +473,14 @@ function EditableDay({
   day,
   exercises,
   library,
+  isFirst,
+  isLast,
 }: {
   day: ProgramDay;
   exercises: DayExercise[];
   library: Exercise[];
+  isFirst: boolean;
+  isLast: boolean;
 }) {
   const t = useT();
   const [picking, setPicking] = useState(false);
@@ -487,6 +491,26 @@ function EditableDay({
   return (
     <Card className="gap-2 py-4">
       <div className="flex items-center gap-2 px-4">
+        <div className="flex flex-col">
+          <button
+            type="button"
+            aria-label={t.program.moveDayUp}
+            disabled={isFirst}
+            onClick={() => run(() => reorderDayAction({ id: day.id, direction: "up" }))}
+            className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted disabled:opacity-30"
+          >
+            <ChevronUp className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={t.program.moveDayDown}
+            disabled={isLast}
+            onClick={() => run(() => reorderDayAction({ id: day.id, direction: "down" }))}
+            className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted disabled:opacity-30"
+          >
+            <ChevronDown className="size-3.5" />
+          </button>
+        </div>
         <Input
           defaultValue={day.name}
           onBlur={(e) => {
@@ -497,20 +521,6 @@ function EditableDay({
           className="h-9 flex-1 font-medium"
           aria-label={t.program.dayName}
         />
-        <select
-          defaultValue={day.dayOfWeek}
-          onChange={(e) =>
-            run(() => setDayOfWeekAction({ id: day.id, dayOfWeek: Number(e.target.value) }))
-          }
-          aria-label={t.program.dayOfWeek}
-          className="h-9 rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring"
-        >
-          {WEEKDAYS.map((d) => (
-            <option key={d} value={d}>
-              {t.weekdaysShort[d]}
-            </option>
-          ))}
-        </select>
       </div>
 
       <ul className="flex flex-col">
@@ -816,11 +826,9 @@ function NumberCell({
 
 function AddDay({
   programId,
-  nextWeekday,
   onAdded,
 }: {
   programId: string;
-  nextWeekday: number;
   onAdded?: () => void;
 }) {
   const t = useT();
@@ -830,7 +838,7 @@ function AddDay({
       type="button"
       onClick={() => {
         startTransition(() =>
-          void addProgramDayAction({ programId, name: t.program.newDay, dayOfWeek: nextWeekday })
+          void addProgramDayAction({ programId, name: t.program.newDay })
         );
         onAdded?.();
       }}
@@ -842,10 +850,4 @@ function AddDay({
       </span>
     </button>
   );
-}
-
-/** First weekday not already used by a day (falls back to Monday). */
-function nextFreeWeekday(days: DayBlock[]): number {
-  const used = new Set(days.map((d) => d.day.dayOfWeek));
-  return WEEKDAYS.find((d) => !used.has(d)) ?? 1;
 }

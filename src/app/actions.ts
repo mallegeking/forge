@@ -18,6 +18,7 @@ import {
   reopenSession,
   postponeDeload,
   resetTrainingProgress,
+  setRestWeekdays,
   logSet,
   updateSet,
   deleteSet,
@@ -29,7 +30,7 @@ import {
   swapPrescriptionExercise,
   addProgramDay,
   renameDay,
-  setDayOfWeek,
+  reorderDay,
   removeDay,
   createExercise,
   updateExercise,
@@ -186,6 +187,12 @@ export async function resetTrainingProgressAction() {
   revalidatePath("/settings");
 }
 
+export async function setRestWeekdaysAction(input: { weekdays: number[] }) {
+  await setRestWeekdays(input.weekdays);
+  revalidatePath("/");
+  revalidatePath("/settings");
+}
+
 // Called from client components with structured args.
 
 export async function logSetAction(input: {
@@ -281,7 +288,6 @@ export async function swapPrescriptionExerciseAction(input: {
 export async function addProgramDayAction(input: {
   programId: string;
   name: string;
-  dayOfWeek: number;
 }) {
   await addProgramDay(input);
   revalidateProgram();
@@ -292,8 +298,11 @@ export async function renameDayAction(input: { id: string; name: string }) {
   revalidateProgram();
 }
 
-export async function setDayOfWeekAction(input: { id: string; dayOfWeek: number }) {
-  await setDayOfWeek(input.id, input.dayOfWeek);
+export async function reorderDayAction(input: {
+  id: string;
+  direction: "up" | "down";
+}) {
+  await reorderDay(input.id, input.direction);
   revalidateProgram();
 }
 

@@ -12,12 +12,13 @@ import {
   progressPhotos,
   type ExerciseType,
 } from "@/db/schema";
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, max } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { computeTrainingWeek } from "@/lib/progression";
 import { getSetting, setSetting } from "@/lib/settings-store";
 import { ROUND_KEYS, ensureRoundCurrent } from "@/lib/round";
 import {
+  formatRestWeekdays,
   isRestDay,
   isoWeekday,
   mayStartSession,
@@ -212,6 +213,11 @@ export async function resetTrainingProgress() {
   await setSetting(ROUND_KEYS.current, String(current + 1));
   await setSetting(ROUND_KEYS.base, String(current));
   await setSetting(ROUND_KEYS.postponed, "");
+}
+
+/** Store the athlete's rest weekdays (ISO 1–7); [] means no rest days. */
+export async function setRestWeekdays(weekdays: number[]) {
+  await setSetting(ROUND_KEYS.restWeekdays, formatRestWeekdays(weekdays));
 }
 
 /** Skip the deload for the current round (recorded against that round). */
@@ -458,13 +464,15 @@ export async function reorderPrescription(id: string, direction: "up" | "down") 
 
 // --- Program editor: training days ---
 
-export async function addProgramDay(input: {
-  programId: string;
-  name: string;
-  dayOfWeek: number;
-}) {
-  const [{ c }] = await db
-    .select({ c: count() })
+/**
+ * Append a day at the end of the plan's order. The weekday column is no longer
+ * used (days run in plan order), so it gets the constant 0.
+ */
+export async function addProgramDay(input: { programId: string; name: string }) {
+  // After the last day rather than at the day count: removing a middle day
+  // leaves a gap, and the count would then tie with the last day's index.
+  const [{ last }] = await db
+    .select({ last: max(programDays.orderIndex) })
     .from(programDays)
     .where(eq(programDays.programId, input.programId));
   const id = nanoid();
@@ -472,8 +480,8 @@ export async function addProgramDay(input: {
     id,
     programId: input.programId,
     name: input.name.trim() || "New day",
-    dayOfWeek: input.dayOfWeek,
-    orderIndex: Number(c),
+    dayOfWeek: 0,
+    orderIndex: last === null ? 0 : last + 1,
   });
   return id;
 }
@@ -485,8 +493,33 @@ export async function renameDay(id: string, name: string) {
     .where(eq(programDays.id, id));
 }
 
-export async function setDayOfWeek(id: string, dayOfWeek: number) {
-  await db.update(programDays).set({ dayOfWeek }).where(eq(programDays.id, id));
+/**
+ * Move a day one place up or down in its plan's order, like
+ * reorderPrescription. The plan is renumbered 0..n-1 in the new order, so
+ * days that shared an orderIndex still move.
+ */
+export async function reorderDay(id: string, direction: "up" | "down") {
+  const [row] = await db.select().from(programDays).where(eq(programDays.id, id));
+  if (!row) return;
+
+  const siblings = await db
+    .select()
+    .from(programDays)
+    .where(eq(programDays.programId, row.programId))
+    .orderBy(asc(programDays.orderIndex));
+
+  const idx = siblings.findIndex((s) => s.id === id);
+  const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= siblings.length) return;
+
+  [siblings[idx], siblings[swapIdx]] = [siblings[swapIdx], siblings[idx]];
+  await Promise.all(
+    siblings.map((s, i) =>
+      s.orderIndex === i
+        ? undefined
+        : db.update(programDays).set({ orderIndex: i }).where(eq(programDays.id, s.id))
+    )
+  );
 }
 
 /** Removing a day cascades to its prescriptions (FK onDelete: cascade). */

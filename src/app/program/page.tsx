@@ -8,6 +8,7 @@ import {
 } from "@/lib/queries";
 import { ProgramEditor, type DayBlock } from "@/components/program/program-editor";
 import { getDict } from "@/lib/i18n/server";
+import { getRoundState } from "@/lib/round";
 
 export const metadata: Metadata = { title: "Program · Forge" };
 
@@ -24,11 +25,15 @@ export default async function ProgramPage() {
     );
   }
 
-  const [daysRaw, library, programs] = await Promise.all([
+  const [daysRaw, library, programs, round] = await Promise.all([
     getProgramDays(program.id),
     getExerciseLibrary(),
     getAllPrograms(),
+    getRoundState(),
   ]);
+  // The round runs on the active plan; only its next day applies here.
+  const nextDayId =
+    round.nextDay?.programId === program.id ? round.nextDay.id : null;
   const days: DayBlock[] = await Promise.all(
     daysRaw.map(async (day) => ({
       day,
@@ -38,5 +43,13 @@ export default async function ProgramPage() {
 
   // The header (incl. the EDIT pill) lives inside the editor so the toggle
   // can flip the whole screen between view and edit modes.
-  return <ProgramEditor program={program} programs={programs} days={days} library={library} />;
+  return (
+    <ProgramEditor
+      program={program}
+      programs={programs}
+      days={days}
+      library={library}
+      nextDayId={nextDayId}
+    />
+  );
 }

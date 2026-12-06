@@ -17,7 +17,9 @@ The whole app follows a single rule: reps first, then weight. Hit the top of the
 ## Features
 
 - **Workout tracker.** An editable multi-day program with per-set logging, a rest timer, and inline "ready to add weight" hints from a pure progression engine.
-- **Smart progression.** Automatic deload weeks, plateau detection with break strategies, and reps-first to weight increment suggestions (compound +2.5 to 5 kg, isolation +1 to 2.5 kg).
+- **Rounds, not weekdays.** Your plan's days run in a fixed order you can rearrange. Home shows what is next; a round is one pass through the plan, so a missed day just waits instead of being skipped.
+- **Rest days.** Pick the weekdays you rest; no new workout can be started on them, and a session already underway can still be finished.
+- **Smart progression.** Automatic deload rounds (every fourth round), plateau detection with break strategies, and reps-first to weight increment suggestions (compound +2.5 to 5 kg, isolation +1 to 2.5 kg).
 - **AI coach.** A streaming chat coach grounded in your actual logged training. It works with Anthropic, OpenRouter, Google Gemini, OpenAI, or any OpenAI-compatible gateway, set up in-app or through env. If no provider is configured, the coach just stays off.
 - **Proactive coach note.** A glanceable home-screen note that flags plateaus and lifts ready for more load. It costs no model call, since it reads the progression flags directly, until you tap through to chat.
 - **Bodyweight tracker.** A weigh-in log with weekly averages and a trend chart.

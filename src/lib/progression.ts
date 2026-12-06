@@ -152,8 +152,8 @@ export function detectPlateau(
 
 /**
  * 1-based training week number, counted from the first logged session — but
- * aligned to Monday-based calendar weeks, matching how the program lays out
- * its days (dayOfWeek 1–7) and how the home rail counts "this week".
+ * aligned to Monday-based calendar weeks. Still stamped on each session as
+ * its week number; the plan itself now runs in rounds (see rotation.ts).
  *
  * The old behavior anchored weeks to the start date's own weekday, so an
  * athlete who first trained on a Friday got Fri→Thu "weeks". A deload week

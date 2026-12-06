@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   isSessionDone, doneDayIds, nextUp, isRoundComplete, isDeloadRound,
-  resolveRound, parseRestWeekdays, isRestDay, mayStartSession,
+  resolveRound, parseRestWeekdays, formatRestWeekdays, isRestDay, mayStartSession,
   resequenceByWeekday, daysBetween, isoWeekday, startOfIsoWeek, type RoundSession,
   displayRoundOf, progressAfterSession,
 } from "./rotation";
@@ -110,6 +110,14 @@ describe("rest days", () => {
   });
   it("ignores junk", () => {
     expect([...parseRestWeekdays("3,abc,0,8,7")].sort()).toEqual([3, 7]);
+  });
+  it("formatRestWeekdays stores sorted, de-duplicated weekdays 1–7", () => {
+    expect(formatRestWeekdays([7, 6, 7, 1])).toBe("1,6,7");
+    expect(formatRestWeekdays([0, 8, 2.5, -1, 3])).toBe("3");
+  });
+  it("formatRestWeekdays stores no rest days as an empty value", () => {
+    expect(formatRestWeekdays([])).toBe("");
+    expect(parseRestWeekdays(formatRestWeekdays([])).size).toBe(0);
   });
   it("isRestDay", () => {
     expect(isRestDay(7, new Set([7]))).toBe(true);

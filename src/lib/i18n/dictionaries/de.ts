@@ -145,12 +145,14 @@ export const de: Dictionary = {
     language: "Sprache",
     languageHint: "Wähle die Sprache für App und KI-Coach.",
     training: "Training",
-    currentWeek: "Aktuell in Woche",
-    resetWeek: "Bei Woche 1 neu starten",
+    currentRound: "Aktuell in Runde",
+    resetRound: "Bei Runde 1 neu starten",
     resetHint:
-      "Setzt den Wochenzähler und den Deload-Rhythmus zurück. Erfasste Einheiten und Gewichte bleiben erhalten.",
+      "Zählt die Runden wieder ab 1. Erfasste Einheiten und Gewichte bleiben erhalten.",
     resetConfirm:
-      "Programm bei Woche 1 neu starten? Erfasste Einheiten und Gewichte bleiben erhalten.",
+      "Bei Runde 1 neu starten? Damit verschiebt sich auch die nächste Deload-Runde.",
+    restDays: "Ruhetage",
+    restDaysHint: "An diesen Tagen kann kein Training gestartet werden.",
   },
 
   coach: {
@@ -303,7 +305,6 @@ export const de: Dictionary = {
     create: "Erstellen",
     newProgram: "Neues Programm",
     dayName: "Tagesname",
-    dayOfWeek: "Wochentag",
     addExercise: "Übung hinzufügen",
     removeDay: "Tag entfernen",
     confirmRemoveDay: "Entferne",
@@ -311,6 +312,8 @@ export const de: Dictionary = {
     noExercises: "Noch keine Übungen.",
     moveUp: "Nach oben",
     moveDown: "Nach unten",
+    moveDayUp: "Tag nach oben",
+    moveDayDown: "Tag nach unten",
     remove: "Entfernen",
     setsLabel: "Sätze",
     minRepsLabel: "Min. Wdh.",
