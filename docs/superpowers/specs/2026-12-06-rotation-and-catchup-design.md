@@ -113,9 +113,12 @@ order, followed by the catch-up day.
 - Every session records the round it was started in. Freestyle sessions are
   stamped with the current round too, so their work counts in the round's
   tallies.
-- A day is **done** for the round when a completed session for that day
-  exists in the round. This is the existing meaning of "done", moved from
-  calendar week to round.
+- A day is **done** for the round when a session for that day exists in
+  the round and is either completed, or was started on an earlier date and
+  has at least one logged set. **(call)** The second case covers a
+  forgotten "finish": under weekdays that cost nothing, but in a rotation
+  it would leave the day stuck as next. A session with no logged sets never
+  counts.
 - **Next up** is the first day in order that is not done.
 - The athlete may start any other day instead; the app asks for
   confirmation as it does today. The skipped day stays next.
@@ -135,8 +138,8 @@ order, followed by the catch-up day.
   not done. It is the only way to leave a regular day untrained.
 - After a long break the round resumes where it stopped. "Start a new
   round" is always available in the round view for a clean restart.
-- An unfinished session behaves as today: it resumes on the same date and
-  does not count as done until finished. **(call)**
+- An unfinished session still resumes only on the date it was started, as
+  today.
 - Switching plans mid-round keeps the round number; the new plan's days
   simply start undone.
 
@@ -151,13 +154,21 @@ A deload round has no catch-up day.
   rhythm continues where it was instead of restarting. **(call)**
 - Stamp this calendar week's sessions with that round, so work already done
   this week shows as done.
+- If the deload was postponed for the current week, carry that over to the
+  round, so a postponed deload does not come back.
 - Re-sequence each plan's days by their old weekday once, so the rotation
   order matches the weekly order the athlete has now. **(call)**
 
 Older sessions keep an empty round. Nothing reads it for them.
 
+**Existing features that must follow.** "Reset training progress" in
+settings restarts the round counter at 1 and clears the postponement, as it
+restarts the week count today. Duplicating a plan copies the new fields
+(must/extra flags, catch-up switch and size) along with the rest.
+
 **What stays on the calendar.** Statistics (weekly volume, consistency
-heatmap, four-week deltas), bodyweight weekly averages and the "last
+heatmap, week streak, four-week deltas; none of them is scored against
+planned days, so longer rests do not read as falling behind), bodyweight weekly averages and the "last
 session" card describe time and keep real dates. The "last session" card
 shows the weekday the session actually happened on, not the planned one.
 
@@ -244,9 +255,9 @@ sets.
 
 **Leftovers.** For the current round:
 
-- Only days with a completed session in the round produce leftovers. A day
-  not trained at all is not turned into catch-up work; it is simply still
-  next.
+- Only days that are done in the round (section 1) produce leftovers. A
+  day not trained at all is not turned into catch-up work; it is simply
+  still next.
 - An exercise is owed once for each such day that lists it, and paid once
   for each session in the round in which at least one set of it was logged.
   This handles exercises that sit on two days. What remains unpaid is a
@@ -255,7 +266,9 @@ sets.
 
 **The suggestion.** Chosen by a pure function, in this order:
 
-1. Skipped musts, then skipped extras.
+1. Skipped musts, then skipped extras. An extra is left out when its
+   primary muscle has already reached its planned work for the round,
+   which can only happen through off-plan work such as a Freestyle session.
 2. Within each group, repeatedly take the leftover whose primary muscle has
    the lowest done-to-planned ratio this round, then count that pick as
    done before choosing the next, so the list spreads across muscles.
