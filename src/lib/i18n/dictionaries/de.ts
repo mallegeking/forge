@@ -336,7 +336,7 @@ export const de: Dictionary = {
   },
 
   session: {
-    week: "Woche",
+    round: "Runde",
     deload: "Deload",
     completed: "abgeschlossen",
     finish: "Einheit beenden",

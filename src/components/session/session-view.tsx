@@ -105,18 +105,20 @@ type Receipt = {
 
 export function SessionView({
   view,
-  weekTotal,
-  weekDoneAfter,
+  roundTotal,
+  roundDoneAfter,
   exerciseCount,
   nextDay,
   library,
 }: {
   view: SessionViewData;
-  weekTotal: number;
-  /** Completed-this-week count as it will read once this session finishes. */
-  weekDoneAfter: number;
+  /** Days in the active plan's round. */
+  roundTotal: number;
+  /** Days done in the round as it will read once this session finishes. */
+  roundDoneAfter: number;
   exerciseCount: number;
-  nextDay: { name: string; weekday: number } | null;
+  /** Next day in the round once this session finishes. */
+  nextDay: { name: string } | null;
   /** Exercise library, for picking movements mid-session (freestyle). */
   library: Exercise[];
 }) {
@@ -725,12 +727,12 @@ export function SessionView({
     return (
       <ReceiptScreen
         dayName={view.dayName}
-        weekNumber={view.session.weekNumber}
+        displayRound={view.session.displayRound}
         weekday={weekday}
         receipt={receipt}
         exerciseCount={exerciseCount}
-        weekDone={Math.min(weekDoneAfter, weekTotal)}
-        weekTotal={weekTotal}
+        roundDone={Math.min(roundDoneAfter, roundTotal)}
+        roundTotal={roundTotal}
         nextDay={nextDay}
         onDone={() => router.push("/")}
         onContinue={continueWorkout}
@@ -828,7 +830,8 @@ export function SessionView({
               {isFreestyle ? t.session.freestyle : shortDayName(view.dayName)}
             </span>
             <span className="mt-1 text-[10px] tracking-[0.16em] text-muted-foreground uppercase">
-              {t.session.week} {view.session.weekNumber} ·{" "}
+              {view.session.displayRound != null &&
+                `${t.session.round} ${view.session.displayRound} · `}
               {t.weekdaysShort[weekday]}
             </span>
           </div>
@@ -1560,24 +1563,24 @@ function SheetButton({
 
 function ReceiptScreen({
   dayName,
-  weekNumber,
+  displayRound,
   weekday,
   receipt,
   exerciseCount,
-  weekDone,
-  weekTotal,
+  roundDone,
+  roundTotal,
   nextDay,
   onDone,
   onContinue,
 }: {
   dayName: string;
-  weekNumber: number;
+  displayRound: number | null;
   weekday: number | null;
   receipt: Receipt;
   exerciseCount: number;
-  weekDone: number;
-  weekTotal: number;
-  nextDay: { name: string; weekday: number } | null;
+  roundDone: number;
+  roundTotal: number;
+  nextDay: { name: string } | null;
   onDone: () => void;
   onContinue: () => void;
 }) {
@@ -1601,11 +1604,15 @@ function ReceiptScreen({
           <span className="text-primary">{t.receipt.forged}</span>
         </h1>
         <p className="mt-2.5 text-[12px] tracking-[0.16em] text-muted-foreground uppercase">
-          {t.session.week} {weekNumber}
-          {weekday != null ? ` · ${t.weekdays[weekday]}` : ""}
-          {receipt.durationMin != null
-            ? ` · ${receipt.durationMin} ${t.receipt.min}`
-            : ""}
+          {[
+            displayRound != null ? `${t.session.round} ${displayRound}` : null,
+            weekday != null ? t.weekdays[weekday] : null,
+            receipt.durationMin != null
+              ? `${receipt.durationMin} ${t.receipt.min}`
+              : null,
+          ]
+            .filter((part) => part != null)
+            .join(" · ")}
         </p>
       </div>
 
@@ -1649,31 +1656,35 @@ function ReceiptScreen({
         </div>
       )}
 
-      {/* Week card */}
-      <div
-        className="mx-[22px] mt-5 flex items-center justify-between gap-3 rounded-[14px] bg-card px-4 py-3.5"
-        style={{ animation: `riseIn 0.4s ${EASE} 0.44s both` }}
-      >
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[9px] tracking-[0.18em] text-muted-foreground uppercase">
-            {t.session.week} {weekNumber}
-          </span>
-          <span className="text-[13px] font-semibold">
-            {weekDone} {t.session.of} {weekTotal} {t.receipt.sessionsDone}
-          </span>
-        </div>
+      {/* Round card */}
+      {roundTotal > 0 && (
         <div
-          className="grid gap-1"
-          style={{ gridTemplateColumns: `repeat(${weekTotal}, 14px)` }}
+          className="mx-[22px] mt-5 flex items-center justify-between gap-3 rounded-[14px] bg-card px-4 py-3.5"
+          style={{ animation: `riseIn 0.4s ${EASE} 0.44s both` }}
         >
-          {Array.from({ length: weekTotal }).map((_, i) => (
-            <div
-              key={i}
-              className={`h-[5px] rounded-[3px] ${i < weekDone ? "bg-success" : "bg-foreground/[0.12]"}`}
-            />
-          ))}
+          <div className="flex flex-col gap-0.5">
+            {displayRound != null && (
+              <span className="text-[9px] tracking-[0.18em] text-muted-foreground uppercase">
+                {t.session.round} {displayRound}
+              </span>
+            )}
+            <span className="text-[13px] font-semibold">
+              {roundDone} {t.session.of} {roundTotal} {t.receipt.sessionsDone}
+            </span>
+          </div>
+          <div
+            className="grid gap-1"
+            style={{ gridTemplateColumns: `repeat(${roundTotal}, 14px)` }}
+          >
+            {Array.from({ length: roundTotal }).map((_, i) => (
+              <div
+                key={i}
+                className={`h-[5px] rounded-[3px] ${i < roundDone ? "bg-success" : "bg-foreground/[0.12]"}`}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Done */}
       <div
@@ -1701,8 +1712,7 @@ function ReceiptScreen({
         </button>
         {nextDay && (
           <p className="mt-3 text-center text-[11px] tracking-[0.12em] text-muted-foreground uppercase">
-            {t.receipt.next} · {shortDayName(nextDay.name)} ·{" "}
-            {t.weekdays[nextDay.weekday]}
+            {t.receipt.next} · {shortDayName(nextDay.name)}
           </p>
         )}
       </div>

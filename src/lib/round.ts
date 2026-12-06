@@ -139,7 +139,7 @@ async function loadRound(
 }
 
 /** Missing or unparseable values fall back to the default. */
-function parseIntSetting(value: string | null, fallback: number): number {
+export function parseIntSetting(value: string | null, fallback: number): number {
   const n = Number(value);
   return value !== null && value.trim() !== "" && Number.isInteger(n)
     ? n

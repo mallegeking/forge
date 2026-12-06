@@ -3,6 +3,7 @@ import {
   isSessionDone, doneDayIds, nextUp, isRoundComplete, isDeloadRound,
   resolveRound, parseRestWeekdays, isRestDay, mayStartSession,
   resequenceByWeekday, daysBetween, isoWeekday, startOfIsoWeek, type RoundSession,
+  displayRoundOf, progressAfterSession,
 } from "./rotation";
 
 const days = [
@@ -145,5 +146,84 @@ describe("helpers", () => {
     expect(startOfIsoWeek(at(6, 23, 59))).toEqual(new Date(2026, 10, 30)); // Sunday -> previous Monday
     expect(startOfIsoWeek(new Date(2026, 10, 30))).toEqual(new Date(2026, 10, 30)); // Monday 00:00 -> itself
     expect(startOfIsoWeek(at(2, 12))).toEqual(new Date(2026, 10, 30)); // Wednesday
+  });
+});
+
+describe("displayRoundOf", () => {
+  it("subtracts the base", () => {
+    expect(displayRoundOf(7, 4)).toBe(3);
+    expect(displayRoundOf(1, 0)).toBe(1);
+  });
+  it("is null without a round or below 1", () => {
+    expect(displayRoundOf(null, 0)).toBeNull();
+    expect(displayRoundOf(4, 4)).toBeNull();
+    expect(displayRoundOf(2, 5)).toBeNull();
+  });
+});
+
+describe("progressAfterSession", () => {
+  const plan = (session: { dayId: string; roundNumber: number | null; isFreestyle?: boolean },
+    done: string[], round = 3, storedRound = round) =>
+    progressAfterSession({
+      days, round, storedRound, doneDayIds: new Set(done),
+      session: { isFreestyle: false, ...session },
+    });
+
+  it("counts this session's day and names the next undone day", () => {
+    const r = plan({ dayId: "push", roundNumber: 3 }, []);
+    expect(r.doneCount).toBe(1);
+    expect(r.next?.id).toBe("legs");
+  });
+  it("re-doing a done day does not add one", () => {
+    const r = plan({ dayId: "push", roundNumber: 3 }, ["push"]);
+    expect(r.doneCount).toBe(1);
+    expect(r.next?.id).toBe("legs");
+  });
+  it("a day done out of order leaves the skipped day next", () => {
+    const r = plan({ dayId: "pull", roundNumber: 3 }, ["push"]);
+    expect(r.doneCount).toBe(2);
+    expect(r.next?.id).toBe("legs");
+  });
+  it("completing the round: all done, next is the first day", () => {
+    const r = plan({ dayId: "pull", roundNumber: 3 }, ["push", "legs"]);
+    expect(r.doneCount).toBe(3);
+    expect(r.next?.id).toBe("push");
+  });
+  it("once its round is complete but not yet advanced, the session's round reads complete", () => {
+    // Stored round 3 is complete, so the round state already reports round 4.
+    const r = plan({ dayId: "pull", roundNumber: 3 }, [], 4, 3);
+    expect(r.doneCount).toBe(3);
+    expect(r.next?.id).toBe("push");
+  });
+  it("a freestyle session takes the round state unchanged", () => {
+    const r = plan({ dayId: "freestyle-day", roundNumber: 3, isFreestyle: true }, ["push"]);
+    expect(r.doneCount).toBe(1);
+    expect(r.next?.id).toBe("legs");
+  });
+  it("a session of another plan completes no day", () => {
+    const r = plan({ dayId: "other-plan-day", roundNumber: 3 }, ["push"]);
+    expect(r.doneCount).toBe(1);
+    expect(r.next?.id).toBe("legs");
+  });
+  it("a session of an older round takes the current round state", () => {
+    const r = plan({ dayId: "pull", roundNumber: 1 }, ["push"]);
+    expect(r.doneCount).toBe(1);
+    expect(r.next?.id).toBe("legs");
+    const pre = plan({ dayId: "pull", roundNumber: null }, ["push"]);
+    expect(pre.doneCount).toBe(1);
+    expect(pre.next?.id).toBe("legs");
+  });
+  it("an older round stays on the current state after the stored round moved on", () => {
+    // Round 4 is stored (a session was started in it); a round-3 session is history.
+    const r = plan({ dayId: "pull", roundNumber: 3 }, [], 4, 4);
+    expect(r.doneCount).toBe(0);
+    expect(r.next?.id).toBe("push");
+  });
+  it("empty plan", () => {
+    const r = progressAfterSession({
+      days: [], round: 1, storedRound: 1, doneDayIds: new Set(),
+      session: { dayId: "x", roundNumber: 1, isFreestyle: false },
+    });
+    expect(r).toEqual({ doneCount: 0, next: null });
   });
 });

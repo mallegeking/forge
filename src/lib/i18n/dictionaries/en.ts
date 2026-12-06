@@ -333,7 +333,7 @@ export const en = {
   },
 
   session: {
-    week: "Week",
+    round: "Round",
     deload: "deload",
     completed: "completed",
     finish: "Finish session",

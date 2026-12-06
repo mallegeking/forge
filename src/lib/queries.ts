@@ -18,15 +18,12 @@ import {
   count,
   desc,
   eq,
-  gte,
   inArray,
   isNotNull,
   lt,
   ne,
 } from "drizzle-orm";
 import {
-  computeTrainingWeek,
-  resolveDeload,
   readinessToIncrease,
   summarizeExerciseSession,
 } from "@/lib/progression";
@@ -44,9 +41,8 @@ import {
   isFreestyleProgram,
 } from "@/lib/freestyle";
 
-import { isoWeekday } from "@/lib/rotation";
-
-export { isoWeekday } from "@/lib/rotation";
+import { displayRoundOf, isoWeekday } from "@/lib/rotation";
+import { getRoundState, parseIntSetting, ROUND_KEYS } from "@/lib/round";
 
 export async function getActiveProgram() {
   const [program] = await db
@@ -63,17 +59,6 @@ export async function getProgramDays(programId: string) {
     .from(programDays)
     .where(eq(programDays.programId, programId))
     .orderBy(asc(programDays.orderIndex));
-}
-
-/** The training day scheduled for `weekday` (default today), or null on rest days. */
-export async function getDayForWeekday(programId: string, weekday = isoWeekday()) {
-  const [day] = await db
-    .select()
-    .from(programDays)
-    .where(
-      and(eq(programDays.programId, programId), eq(programDays.dayOfWeek, weekday))
-    );
-  return day ?? null;
 }
 
 /** Map of dayId -> number of prescribed exercises, for the home overview. */
@@ -219,7 +204,10 @@ export type SessionView = {
     programId: string;
     performedAt: Date;
     completedAt: Date | null;
-    weekNumber: number;
+    /** Identity round the session belongs to; null before rounds existed. */
+    roundNumber: number | null;
+    /** What the athlete sees; null when the session has no round or it is < 1. */
+    displayRound: number | null;
     isDeload: boolean;
     /** Off-plan session: exercises are chosen as you go, none prescribed. */
     isFreestyle: boolean;
@@ -237,7 +225,7 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
       programId: workoutSessions.programId,
       performedAt: workoutSessions.performedAt,
       completedAt: workoutSessions.completedAt,
-      weekNumber: workoutSessions.weekNumber,
+      roundNumber: workoutSessions.roundNumber,
       isDeload: workoutSessions.isDeload,
       dayName: programDays.name,
       programName: programs.name,
@@ -249,7 +237,7 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
 
   if (!session) return null;
 
-  const [prescriptions, logs, notes, tips] = await Promise.all([
+  const [prescriptions, logs, notes, tips, baseRaw] = await Promise.all([
     getDayExercises(session.dayId),
     db
       .select()
@@ -264,6 +252,7 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
       .select()
       .from(sessionTips)
       .where(eq(sessionTips.sessionId, sessionId)),
+    getSetting(ROUND_KEYS.base),
   ]);
 
   // Exercises logged in this session that the day doesn't prescribe. That's
@@ -349,7 +338,11 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
       programId: session.programId,
       performedAt: session.performedAt,
       completedAt: session.completedAt,
-      weekNumber: session.weekNumber,
+      roundNumber: session.roundNumber,
+      displayRound: displayRoundOf(
+        session.roundNumber,
+        parseIntSetting(baseRaw, 0)
+      ),
       isDeload: session.isDeload,
       isFreestyle: isFreestyleProgram(session.programId),
     },
@@ -566,7 +559,7 @@ export async function getExerciseRepRanges(
 
 /**
  * Assemble everything the AI coach needs from the active program: the training
- * week + deload state, and each prescribed exercise with its recent sessions
+ * round + deload state, and each prescribed exercise with its recent sessions
  * (most-recent-first), scoped to this program. Returns null when no program is
  * active. The route handler turns this into a brief via `buildCoachingBrief`.
  */
@@ -574,15 +567,9 @@ export async function getCoachingInput(): Promise<CoachingSnapshot | null> {
   const program = await getActiveProgram();
   if (!program) return null;
 
-  // Same week/deload inputs the home page uses — including the postponed
+  // Same round/deload state the home page uses — including the postponed
   // deload, so the coach never briefs a deload the athlete has skipped.
-  const [startIso, postponedWeek] = await Promise.all([
-    getSetting("trainingStartDate"),
-    getSetting("deloadPostponedWeek"),
-  ]);
-  const weekNumber = startIso
-    ? computeTrainingWeek(new Date(startIso), new Date())
-    : 1;
+  const round = await getRoundState();
 
   // Distinct exercises prescribed anywhere in this program, each with a
   // representative rep range (an exercise can appear on several days — take its
@@ -620,7 +607,7 @@ export async function getCoachingInput(): Promise<CoachingSnapshot | null> {
   //
   // Deload sessions are excluded: the progression flags (READY / PLATEAU) and
   // the model's read of the trend must compare normal working sessions — a
-  // ~60% deload week would otherwise register as a regression and reset the
+  // ~60% deload session would otherwise register as a regression and reset the
   // plateau streak.
   const logRows = await db
     .select({
@@ -697,8 +684,8 @@ export async function getCoachingInput(): Promise<CoachingSnapshot | null> {
 
   return {
     programName: program.name,
-    weekNumber,
-    isDeload: resolveDeload(weekNumber, postponedWeek),
+    roundNumber: round.displayRound,
+    isDeload: round.isDeload,
     exercises: exerciseSnapshots,
   };
 }
@@ -873,63 +860,6 @@ export async function getHomeLedger(): Promise<HomeLedger | null> {
     prCount: prs.length,
     prDetail,
   };
-}
-
-/** Monday-00:00 (local) of the calendar week containing `d`. */
-function startOfWeek(d: Date): Date {
-  const date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-  return date;
-}
-
-/**
- * Program-day ids that already have a completed session in the current calendar
- * week — drives the week rail's "DONE" marks and the home "FORGED TODAY" state.
- */
-/**
- * This week's completed sessions, across EVERY plan — switching plans mid-week
- * must not read as "you trained zero days".
- *
- * `dayIds` is used to tick off the active plan's days on the week rail; ids
- * belonging to another plan simply never match one of its days, so they're
- * harmless there. `count` is the honest total of workouts done this week.
- */
-export async function getWeekCompletions(): Promise<{
-  dayIds: Set<string>;
-  count: number;
-}> {
-  const rows = await db
-    .select({ dayId: workoutSessions.dayId })
-    .from(workoutSessions)
-    .where(
-      and(
-        isNotNull(workoutSessions.completedAt),
-        gte(workoutSessions.performedAt, startOfWeek(new Date()))
-      )
-    );
-  return { dayIds: new Set(rows.map((r) => r.dayId)), count: rows.length };
-}
-
-/**
- * Whether any deload session was already started this calendar week. Once the
- * deload is underway, the home banner hides its skip button — skipping
- * mid-deload is what leaves the week half-deloaded (some days light, the rest
- * never deloaded).
- */
-export async function hasDeloadSessionThisWeek(): Promise<boolean> {
-  const [row] = await db
-    .select({ id: workoutSessions.id })
-    .from(workoutSessions)
-    // Not plan-scoped: the deload cadence is global (it tracks the body, not
-    // the plan), so a deload started on another plan still counts.
-    .where(
-      and(
-        eq(workoutSessions.isDeload, true),
-        gte(workoutSessions.performedAt, startOfWeek(new Date()))
-      )
-    )
-    .limit(1);
-  return row != null;
 }
 
 /** One photo's metadata — for serving its bytes with the right content type. */

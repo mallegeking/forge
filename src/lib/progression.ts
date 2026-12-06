@@ -171,24 +171,6 @@ export function computeTrainingWeek(startDate: Date, now: Date): number {
   return Math.floor(days / 7) + 1;
 }
 
-/**
- * Whether the current week is a deload, honoring a postponed ("skipped")
- * deload: the setting records the week the athlete opted out of, and cadence
- * resumes on the next multiple of 4. Shared by the home banner, session
- * creation, and the coach snapshot so all three always agree.
- */
-export function resolveDeload(
-  week: number,
-  postponedWeek: string | null
-): boolean {
-  return isDeloadWeek(week) && postponedWeek !== String(week);
-}
-
-/** Deload cadence: every 4th training week. */
-export function isDeloadWeek(week: number): boolean {
-  return week > 0 && week % 4 === 0;
-}
-
 export type DeloadTarget = {
   targetSets: number;
   repMin: number;

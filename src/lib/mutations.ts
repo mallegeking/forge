@@ -118,8 +118,8 @@ async function ensureFreestyleDay(): Promise<void> {
       id: FREESTYLE_DAY_ID,
       programId: FREESTYLE_PROGRAM_ID,
       name: FREESTYLE_PROGRAM_NAME,
-      // 0 is outside the ISO 1–7 range, so this day can never be picked up as
-      // "today's workout" by getDayForWeekday.
+      // 0 is outside the ISO 1–7 range: this reserved day is never a
+      // weekday slot of a plan.
       dayOfWeek: 0,
       orderIndex: 0,
     });

@@ -114,6 +114,57 @@ export function resolveRound(input: {
 }
 
 /**
+ * The round a session shows: its identity round minus the display base. Null
+ * for a session from before rounds existed (no round) or from before a reset
+ * (below 1).
+ */
+export function displayRoundOf(
+  roundNumber: number | null,
+  base: number
+): number | null {
+  if (roundNumber === null) return null;
+  const display = roundNumber - base;
+  return display >= 1 ? display : null;
+}
+
+/**
+ * Plan progress and the next day as they read once `session` counts as done,
+ * for the finish receipt. Counting by day id keeps a re-done day from adding
+ * one. When that completes the round, the next day is the plan's first.
+ *
+ * A freestyle session, a session of another plan or of an older round
+ * completes no day of the current round, so the round state is taken as is.
+ * One exception: when the stored round is complete but not yet advanced, the
+ * round state already describes the next round; a session of the stored round
+ * then reads its own round as complete.
+ *
+ * @param input.round, input.doneDayIds From the current round state.
+ * @param input.storedRound The round persisted in settings.
+ */
+export function progressAfterSession(input: {
+  days: RoundDay[];
+  round: number;
+  doneDayIds: Set<string>;
+  storedRound: number;
+  session: { dayId: string; roundNumber: number | null; isFreestyle: boolean };
+}): { doneCount: number; next: RoundDay | null } {
+  const { days, round, doneDayIds, storedRound, session } = input;
+  let done = doneDayIds;
+  if (!session.isFreestyle && session.roundNumber === round) {
+    done = new Set(doneDayIds).add(session.dayId);
+  } else if (
+    !session.isFreestyle &&
+    session.roundNumber === storedRound &&
+    round > storedRound
+  ) {
+    done = new Set(days.map((d) => d.id));
+  }
+  const doneCount = days.filter((d) => done.has(d.id)).length;
+  const next = nextUp(days, done) ?? byOrder(days)[0] ?? null;
+  return { doneCount, next };
+}
+
+/**
  * Rest weekdays from the stored setting: comma-separated ISO weekdays. An
  * unset value defaults to Sunday; an empty value means no rest days. Anything
  * that is not an integer 1–7 is dropped.
