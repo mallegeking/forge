@@ -44,10 +44,9 @@ import {
   isFreestyleProgram,
 } from "@/lib/freestyle";
 
-/** ISO weekday for a date: 1 = Monday ... 7 = Sunday. */
-export function isoWeekday(date = new Date()): number {
-  return ((date.getDay() + 6) % 7) + 1;
-}
+import { isoWeekday } from "@/lib/rotation";
+
+export { isoWeekday } from "@/lib/rotation";
 
 export async function getActiveProgram() {
   const [program] = await db
