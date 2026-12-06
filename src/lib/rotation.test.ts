@@ -183,7 +183,10 @@ describe("helpers", () => {
   describe("daysBetween across a DST change", () => {
     const original = process.env.TZ;
     beforeAll(() => { process.env.TZ = "Europe/Berlin"; });
-    afterAll(() => { process.env.TZ = original; });
+    afterAll(() => {
+      if (original === undefined) delete process.env.TZ;
+      else process.env.TZ = original;
+    });
     const hours = (a: Date, b: Date) => (b.getTime() - a.getTime()) / 3_600_000;
 
     it("spring forward: two calendar days of 47 hours", () => {

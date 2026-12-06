@@ -57,7 +57,7 @@ export type RoundState = {
   deloadStarted: boolean;
   /** Today is a rest weekday. */
   isRestDay: boolean;
-  /** A plan (non-freestyle) session started today is completed. */
+  /** A plan (non-freestyle) session started today is finished with at least one set. */
   trainedToday: boolean;
   /** Day name of the latest such session today; null when trainedToday is false. */
   trainedTodayDayName: string | null;
