@@ -123,6 +123,12 @@ export default async function Home() {
             daysAgo === 1 ? t.home.lastTrainedDay : t.home.lastTrainedDays
           );
   const nextName = nextDay ? shortDayName(nextDay.name) : null;
+  // Already trained today (and not a rest day): the heading names that day,
+  // and the next day is only named below the "Forged today" box.
+  const forgedName =
+    !state.isRestDay && state.trainedTodayDayName
+      ? shortDayName(state.trainedTodayDayName)
+      : null;
 
   // Bodyweight mini: latest weekly average, this-week delta, and a sparkline.
   const bwPoints = weeklyAverages(
@@ -194,26 +200,29 @@ export default async function Home() {
           {t.home.round} {state.displayRound}
         </p>
         <h1 className="mt-2 font-display text-[56px] font-bold leading-[0.92] tracking-[0.01em] uppercase">
-          {state.isRestDay || !nextName ? t.home.restDayTitle : nextName}
+          {forgedName ??
+            (state.isRestDay || !nextName ? t.home.restDayTitle : nextName)}
         </h1>
-        <p className="mt-2.5 text-[12px] tracking-[0.18em] text-muted-foreground uppercase">
-          {(() => {
-            if (state.isRestDay) {
-              return nextName
-                ? `${joinWords(t.home.restNoTraining, t.home.restNextUp, nextName)}.`
-                : t.home.restNoTraining;
-            }
-            if (!nextDay) return t.home.restDayBody;
-            const n = counts.get(nextDay.id) ?? 0;
-            return [
-              `${n} ${n === 1 ? t.home.exercise : t.home.exercises}`,
-              readyCount > 0 ? `${readyCount} ${t.home.liftsReady}` : null,
-              lastTrained,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-          })()}
-        </p>
+        {!forgedName && (
+          <p className="mt-2.5 text-[12px] tracking-[0.18em] text-muted-foreground uppercase">
+            {(() => {
+              if (state.isRestDay) {
+                return nextName
+                  ? `${joinWords(t.home.restNoTraining, t.home.restNextUp, nextName)}.`
+                  : t.home.restNoTraining;
+              }
+              if (!nextDay) return t.home.restDayBody;
+              const n = counts.get(nextDay.id) ?? 0;
+              return [
+                `${n} ${n === 1 ? t.home.exercise : t.home.exercises}`,
+                readyCount > 0 ? `${readyCount} ${t.home.liftsReady}` : null,
+                lastTrained,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+            })()}
+          </p>
+        )}
 
         {state.isDeload && (
           <div className="mt-3.5 flex items-center justify-between gap-2 rounded-[12px] bg-card px-3.5 py-2.5">

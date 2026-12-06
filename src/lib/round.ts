@@ -56,6 +56,8 @@ export type RoundState = {
   isRestDay: boolean;
   /** A plan (non-freestyle) session started today is completed. */
   trainedToday: boolean;
+  /** Day name of the latest such session today; null when trainedToday is false. */
+  trainedTodayDayName: string | null;
   /** Null when nextDay was never trained. */
   nextDayLastTrainedDaysAgo: number | null;
 };
@@ -100,10 +102,10 @@ async function loadRound(
   const storedRound = parseIntSetting(currentRaw, 1);
   const base = parseIntSetting(baseRaw, 0);
 
-  const [days, sessions, trainedToday] = await Promise.all([
+  const [days, sessions, trainedTodayDayName] = await Promise.all([
     getActivePlanDays(),
     getRoundSessions(storedRound),
-    hasCompletedPlanSessionToday(now),
+    completedPlanDayNameToday(now),
   ]);
 
   const resolved = resolveRound({
@@ -129,7 +131,8 @@ async function loadRound(
     isDeload: resolved.isDeload,
     deloadStarted: resolved.deloadStarted,
     isRestDay: isRestDay(isoWeekday(now), parseRestWeekdays(restRaw)),
-    trainedToday,
+    trainedToday: trainedTodayDayName !== null,
+    trainedTodayDayName,
     nextDayLastTrainedDaysAgo: lastTrained ? daysBetween(lastTrained, now) : null,
   };
   return { state, resolved };
@@ -198,7 +201,11 @@ async function selectSessionsWithSetCounts(
     .groupBy(workoutSessions.id);
 }
 
-async function hasCompletedPlanSessionToday(now: Date): Promise<boolean> {
+/**
+ * Day name of the latest completed plan (non-freestyle) session started
+ * today, or null when there is none.
+ */
+async function completedPlanDayNameToday(now: Date): Promise<string | null> {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startOfTomorrow = new Date(
     now.getFullYear(),
@@ -206,8 +213,9 @@ async function hasCompletedPlanSessionToday(now: Date): Promise<boolean> {
     now.getDate() + 1
   );
   const [row] = await db
-    .select({ id: workoutSessions.id })
+    .select({ dayName: programDays.name })
     .from(workoutSessions)
+    .innerJoin(programDays, eq(workoutSessions.dayId, programDays.id))
     .where(
       and(
         ne(workoutSessions.programId, FREESTYLE_PROGRAM_ID),
@@ -216,6 +224,7 @@ async function hasCompletedPlanSessionToday(now: Date): Promise<boolean> {
         lt(workoutSessions.performedAt, startOfTomorrow)
       )
     )
+    .orderBy(desc(workoutSessions.performedAt))
     .limit(1);
-  return !!row;
+  return row?.dayName ?? null;
 }
