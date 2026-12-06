@@ -11,12 +11,14 @@ import {
   summarizeExerciseSession,
 } from "@/lib/progression";
 import { FREESTYLE_RX } from "@/lib/freestyle";
+import { startNewRound } from "@/lib/round";
 import {
   startOrResumeSession,
   completeSession,
   reopenSession,
   postponeDeload,
   resetTrainingProgress,
+  setRestWeekdays,
   logSet,
   updateSet,
   deleteSet,
@@ -28,7 +30,7 @@ import {
   swapPrescriptionExercise,
   addProgramDay,
   renameDay,
-  setDayOfWeek,
+  reorderDay,
   removeDay,
   createExercise,
   updateExercise,
@@ -100,6 +102,8 @@ export async function setLocaleAction(locale: string) {
 export async function startSessionAction(formData: FormData) {
   const dayId = String(formData.get("dayId") ?? "");
   const sessionId = await startOrResumeSession(dayId);
+  // Refused: today is a rest day. Back home, which explains why.
+  if (sessionId === null) redirect("/");
   // Pre-generate every exercise's coach tip in ONE batched model call, after
   // the redirect response is sent — tips are waiting by the time the athlete
   // reaches each exercise. Locale is resolved here because request APIs
@@ -117,7 +121,15 @@ export async function startSessionAction(formData: FormData) {
 export async function startFreestyleSessionAction() {
   const sessionId = await startFreestyleSession();
   revalidatePath("/");
+  // Refused: today is a rest day. Back home, which explains why.
+  if (sessionId === null) redirect("/");
   redirect(`/session/${sessionId}`);
+}
+
+/** Close the current round early; the next one starts at the plan's first day. */
+export async function startNewRoundAction() {
+  await startNewRound();
+  revalidatePath("/");
 }
 
 /**
@@ -171,6 +183,12 @@ export async function postponeDeloadAction() {
 
 export async function resetTrainingProgressAction() {
   await resetTrainingProgress();
+  revalidatePath("/");
+  revalidatePath("/settings");
+}
+
+export async function setRestWeekdaysAction(input: { weekdays: number[] }) {
+  await setRestWeekdays(input.weekdays);
   revalidatePath("/");
   revalidatePath("/settings");
 }
@@ -270,7 +288,6 @@ export async function swapPrescriptionExerciseAction(input: {
 export async function addProgramDayAction(input: {
   programId: string;
   name: string;
-  dayOfWeek: number;
 }) {
   await addProgramDay(input);
   revalidateProgram();
@@ -281,8 +298,11 @@ export async function renameDayAction(input: { id: string; name: string }) {
   revalidateProgram();
 }
 
-export async function setDayOfWeekAction(input: { id: string; dayOfWeek: number }) {
-  await setDayOfWeek(input.id, input.dayOfWeek);
+export async function reorderDayAction(input: {
+  id: string;
+  direction: "up" | "down";
+}) {
+  await reorderDay(input.id, input.direction);
   revalidateProgram();
 }
 

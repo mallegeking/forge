@@ -30,6 +30,8 @@ services:
     image: multipee-db-tools
     profiles: ["tools"]
     environment:
+      # Same timezone as the app: the rounds cutover reads "this week" from it.
+      TZ: ${TZ:-Europe/Berlin}
       TURSO_DATABASE_URL: file:/app/data/local.db
     volumes:
       - ./data:/app/data

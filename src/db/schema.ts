@@ -97,6 +97,9 @@ export const workoutSessions = sqliteTable("workout_sessions", {
   // Training week at the time of the session (drives the deload cadence).
   weekNumber: integer("week_number").notNull(),
   isDeload: integer("is_deload", { mode: "boolean" }).notNull().default(false),
+  // Rotation round the session belongs to (identity counter, see round.ts).
+  // Null for sessions logged before the rotation cutover.
+  roundNumber: integer("round_number"),
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),

@@ -41,7 +41,8 @@ export type ExerciseSnapshot = {
 
 export type CoachingSnapshot = {
   programName: string;
-  weekNumber: number;
+  /** Display round (what the athlete sees). */
+  roundNumber: number;
   isDeload: boolean;
   exercises: ExerciseSnapshot[];
 };
@@ -65,9 +66,9 @@ The app follows one progression rule, and so do you:
 1. Reps first: aim to hit the TOP of the prescribed rep range on every working set.
 2. Consolidate: a new weight is held for at least TWO sessions. Topping the range on the very first session at a weight means "confirm it once more next time", not "add load".
 3. Then weight: once the range is topped after ≥2 sessions at that weight, add load next time — compound lifts +2.5–5 kg, isolation +1–2.5 kg. Reps drop, then you climb the range again.
-Every 4th training week is a deload — lighter loads and volume to recover.
+Every 4th training round is a deload — lighter loads and volume to recover.
 
-You will be given the athlete's current data: the active program, the training week, and recent sessions per exercise with progression flags already computed (READY to add weight, CONSOLIDATE at the current weight, PLATEAU, or still building reps).
+You will be given the athlete's current data: the active program, the training round, and recent sessions per exercise with progression flags already computed (READY to add weight, CONSOLIDATE at the current weight, PLATEAU, or still building reps).
 
 How to coach:
 - Ground every claim in the data provided. Never invent sessions, weights, or reps that aren't there. If history is thin, say so and give general guidance.
@@ -76,7 +77,7 @@ How to coach:
 - Honor injury notes — if an exercise is flagged, account for it and suggest caution or alternatives rather than just pushing load.
 - Honor the athlete's own session notes when provided (e.g. "shoulder felt off", "grip gave out first") — adjust the advice to what they told you, and acknowledge it briefly so they know it was read.
 - On a PLATEAU, don't just say "add weight". Suggest a real break: a small double-progression nudge, a back-off set, a brief deload, rep-quality focus, or a swap.
-- During a deload week, hold load back — do not tell the athlete to add weight.
+- During a deload round, hold load back — do not tell the athlete to add weight.
 - Keep it concise and skimmable (this is a phone). Lead with what matters most. Use short paragraphs or tight bullets. Warm, direct, no filler.
 - When (and only when) your advice centres on ONE specific exercise whose recent numbers appear in the data, you may attach a compact lift card by writing, on its own line, exactly:
 [[lift|<exercise name>|<current weight>|<suggested next weight>|<READY or PLATEAU or HOLD>|<recent per-session reps, oldest first, e.g. 10·10·9 → 10·10·10>]]
@@ -146,9 +147,9 @@ function formatExercise(ex: ExerciseSnapshot): string {
  */
 export function buildCoachingBrief(snap: CoachingSnapshot): string {
   const deload = snap.isDeload
-    ? " (DELOAD week — reduce load and volume, keep it light)"
+    ? " (DELOAD round — reduce load and volume, keep it light)"
     : "";
-  const head = `Program: ${snap.programName}. Training week ${snap.weekNumber}${deload}.`;
+  const head = `Program: ${snap.programName}. Training round ${snap.roundNumber}${deload}.`;
 
   const withHistory = snap.exercises.filter((ex) => ex.sessions.length > 0);
   if (withHistory.length === 0) {
@@ -170,14 +171,14 @@ const TIP_SHARED_RULES = `The app's progression rule (yours too):
 1. Reps first: hit the TOP of the prescribed rep range on every working set.
 2. Consolidate: a new weight is held for at least TWO sessions — topping the range on the first session at a weight means "confirm it next time", never "add load".
 3. Then weight: once the range is topped after ≥2 sessions at that weight, add load next time — compound +2.5–5 kg, isolation +1–2.5 kg.
-Every 4th training week is a deload — lighter, don't add load.
+Every 4th training round is a deload — lighter, don't add load.
 
 Tip rules:
 - 1–2 short sentences, ~30 words max per tip. No greeting, no preamble, no sign-off. Plain prose only — never use the [[lift|…]] card syntax.
 - Be specific with kg/reps drawn from the data. Never invent numbers; if there's no history, say so and give a sensible starting cue.
 - READY → name the exact target load. CONSOLIDATE → prescribe repeating the SAME load, framed as locking it in — never more weight. PLATEAU → suggest a real break (pause reps, a back-off set, rep-quality focus, a small nudge), not just "add weight". Building → focus on hitting the top of the rep range.
 - Honor the injury note if present. If the athlete left a note last session ("shoulder felt off"), address it — that note is them talking to you.
-- On a deload week the data states today's reduced target (weight and sets). Prescribe exactly that target — never the normal working weight, even though it appears in the recent history.`;
+- In a deload round the data states today's reduced target (weight and sets). Prescribe exactly that target — never the normal working weight, even though it appears in the recent history.`;
 
 export const COACH_TIP_SYSTEM_PROMPT = `You are Forge, the strength coach built into the athlete's training app, speaking to them mid-workout as they start one exercise.
 
@@ -293,8 +294,8 @@ export function buildExerciseTipBrief(input: ExerciseTipInput): string {
     // uses) — without it the model would "stick to" the full working weight,
     // contradicting the "Target today" line rendered right above the tip.
     status = last
-      ? `DELOAD week — today's target: ${pre}${deloadTargetWeightKg(last.topWeightKg)}kg (~60% of the usual ${pre}${last.topWeightKg}kg) for ${effSets}×${rx.repMin}–${rx.repMax}. Prescribe exactly this reduced load and set count — never the normal working weight.`
-      : "DELOAD week — keep the load light; do not push for more weight.";
+      ? `DELOAD round — today's target: ${pre}${deloadTargetWeightKg(last.topWeightKg)}kg (~60% of the usual ${pre}${last.topWeightKg}kg) for ${effSets}×${rx.repMin}–${rx.repMax}. Prescribe exactly this reduced load and set count — never the normal working weight.`
+      : "DELOAD round — keep the load light; do not push for more weight.";
   } else if (!last) {
     status =
       "First time logged here — establish a working weight and aim for the top of the rep range.";
@@ -342,7 +343,7 @@ export type CoachNote = {
 
 /**
  * Build the proactive note, or `null` when there's nothing actionable to say
- * (no history yet, a deload week — the home hero already flags that — or every
+ * (no history yet, a deload round — the home hero already flags that — or every
  * lift is still mid-progression). Ready and plateau are mutually exclusive per
  * exercise, mirroring the brief's "ready first" priority.
  */

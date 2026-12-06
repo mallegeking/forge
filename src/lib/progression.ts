@@ -152,8 +152,8 @@ export function detectPlateau(
 
 /**
  * 1-based training week number, counted from the first logged session — but
- * aligned to Monday-based calendar weeks, matching how the program lays out
- * its days (dayOfWeek 1–7) and how the home rail counts "this week".
+ * aligned to Monday-based calendar weeks. Still stamped on each session as
+ * its week number; the plan itself now runs in rounds (see rotation.ts).
  *
  * The old behavior anchored weeks to the start date's own weekday, so an
  * athlete who first trained on a Friday got Fri→Thu "weeks". A deload week
@@ -169,24 +169,6 @@ export function computeTrainingWeek(startDate: Date, now: Date): number {
   );
   if (days < 0) return 1;
   return Math.floor(days / 7) + 1;
-}
-
-/**
- * Whether the current week is a deload, honoring a postponed ("skipped")
- * deload: the setting records the week the athlete opted out of, and cadence
- * resumes on the next multiple of 4. Shared by the home banner, session
- * creation, and the coach snapshot so all three always agree.
- */
-export function resolveDeload(
-  week: number,
-  postponedWeek: string | null
-): boolean {
-  return isDeloadWeek(week) && postponedWeek !== String(week);
-}
-
-/** Deload cadence: every 4th training week. */
-export function isDeloadWeek(week: number): boolean {
-  return week > 0 && week % 4 === 0;
 }
 
 export type DeloadTarget = {

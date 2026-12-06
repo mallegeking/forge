@@ -1,22 +1,17 @@
 import Link from "next/link";
 import {
   getActiveProgram,
-  getProgramDays,
   getProgramDayCounts,
   getDayExercises,
   getCoachingInput,
   getHomeLedger,
-  getWeekCompletions,
   getBodyweightEntries,
-  hasDeloadSessionThisWeek,
-  isoWeekday,
 } from "@/lib/queries";
-import { getSetting } from "@/lib/mutations";
-import { computeTrainingWeek, resolveDeload } from "@/lib/progression";
+import { getRoundState } from "@/lib/round";
 import { buildCoachNote } from "@/lib/coach";
 import { weeklyAverages } from "@/lib/bodyweight";
 import { getNutritionConfig } from "@/lib/nutrition-config";
-import { formatWeight, shortDayName } from "@/lib/format";
+import { formatWeight, joinWords, shortDayName } from "@/lib/format";
 import { getDict } from "@/lib/i18n/server";
 import {
   startSessionAction,
@@ -24,7 +19,8 @@ import {
   logoutAction,
   postponeDeloadAction,
 } from "@/app/actions";
-import { WeekDayCard } from "@/components/home/week-day-card";
+import { RoundDayCard } from "@/components/home/round-day-card";
+import { NewRoundButton } from "@/components/home/new-round-button";
 import {
   Flame,
   SlidersHorizontal,
@@ -36,8 +32,8 @@ import {
   Shuffle,
 } from "lucide-react";
 
-// Reads the database and resolves "today" — must render per request, never
-// prerendered at build time (which would freeze the weekday and the data).
+// Reads the database and resolves the round and "today" — must render per
+// request, never prerendered at build time (which would freeze the data).
 export const dynamic = "force-dynamic";
 
 /** A tiny inline sparkline path over `values`, scaled to a w×h box. */
@@ -71,44 +67,29 @@ export default async function Home() {
     );
   }
 
-  const [
-    days,
-    counts,
-    startIso,
-    postponedWeek,
-    snapshot,
-    ledger,
-    weekCompletions,
-    bwEntries,
-    nutrition,
-    deloadStarted,
-  ] = await Promise.all([
-    getProgramDays(program.id),
-    getProgramDayCounts(program.id),
-    getSetting("trainingStartDate"),
-    getSetting("deloadPostponedWeek"),
-    getCoachingInput(),
-    getHomeLedger(),
-    getWeekCompletions(),
-    getBodyweightEntries(),
-    getNutritionConfig(),
-    hasDeloadSessionThisWeek(),
-  ]);
+  const [state, counts, snapshot, ledger, bwEntries, nutrition] =
+    await Promise.all([
+      getRoundState(),
+      getProgramDayCounts(program.id),
+      getCoachingInput(),
+      getHomeLedger(),
+      getBodyweightEntries(),
+      getNutritionConfig(),
+    ]);
 
-  const today = isoWeekday();
-  const todayDay = days.find((d) => d.dayOfWeek === today) ?? null;
+  const { days, nextDay } = state;
 
-  // Proactive, no-AI coach note — scoped to TODAY's session: it only surfaces
+  // Proactive, no-AI coach note — scoped to the NEXT-UP day: it only surfaces
   // lifts you're about to train (no "bench is ready" on leg day), and shows
-  // nothing on rest days or when today holds nothing actionable.
-  const todayNames = new Set(
-    todayDay ? (await getDayExercises(todayDay.id)).map((e) => e.name) : []
+  // nothing without a next day or when it holds nothing actionable.
+  const nextNames = new Set(
+    nextDay ? (await getDayExercises(nextDay.id)).map((e) => e.name) : []
   );
-  const note = snapshot && todayDay ? buildCoachNote(snapshot) : null;
+  const note = snapshot && nextDay ? buildCoachNote(snapshot) : null;
   const noteItems = note
     ? [
         ...note.plateau
-          .filter((p) => todayNames.has(p.name))
+          .filter((p) => nextNames.has(p.name))
           .map((p) => ({
             key: `p-${p.name}`,
             name: p.name,
@@ -116,7 +97,7 @@ export default async function Home() {
             good: false,
           })),
         ...note.ready
-          .filter((r) => todayNames.has(r.name))
+          .filter((r) => nextNames.has(r.name))
           .map((r) => ({
             key: `r-${r.name}`,
             name: r.name,
@@ -126,17 +107,28 @@ export default async function Home() {
       ].slice(0, 3)
     : [];
   const readyCount = note
-    ? note.ready.filter((r) => todayNames.has(r.name)).length
+    ? note.ready.filter((r) => nextNames.has(r.name)).length
     : 0;
-  const week = startIso
-    ? computeTrainingWeek(new Date(startIso), new Date())
-    : null;
-  const deload = week != null && resolveDeload(week, postponedWeek);
-  const completedToday = todayDay
-    ? weekCompletions.dayIds.has(todayDay.id)
-    : false;
-  // Counts every workout this week, including ones logged on another plan.
-  const weekDoneCount = weekCompletions.count;
+
+  // "last trained 3 days ago" / "last trained today" / "not trained yet".
+  const daysAgo = state.nextDayLastTrainedDaysAgo;
+  const lastTrained =
+    daysAgo == null
+      ? t.home.notTrainedYet
+      : daysAgo === 0
+        ? t.home.lastTrainedToday
+        : joinWords(
+            t.home.lastTrainedPrefix,
+            daysAgo,
+            daysAgo === 1 ? t.home.lastTrainedDay : t.home.lastTrainedDays
+          );
+  const nextName = nextDay ? shortDayName(nextDay.name) : null;
+  // Already trained today (and not a rest day): the heading names that day,
+  // and the next day is only named below the "Forged today" box.
+  const forgedName =
+    !state.isRestDay && state.trainedTodayDayName
+      ? shortDayName(state.trainedTodayDayName)
+      : null;
 
   // Bodyweight mini: latest weekly average, this-week delta, and a sparkline.
   const bwPoints = weeklyAverages(
@@ -163,7 +155,7 @@ export default async function Home() {
 
   return (
     // Cancel the layout's 16px gutter / top pad so the screen runs to a true
-    // 22px gutter and the week rail can bleed to the edge, per the design.
+    // 22px gutter and the round rail can bleed to the edge, per the design.
     <div className="-mx-4 -mt-5 animate-[fadeIn_0.3s_ease]">
       {/* Header */}
       <header className="flex items-center justify-between px-[22px] pt-2">
@@ -200,39 +192,50 @@ export default async function Home() {
         </div>
       </header>
 
-      {/* Today block */}
+      {/* Next-up block. States, in order: rest weekday (no starting at all),
+          already trained today (done box, names what is next), next day to
+          start, no plan days (only Freestyle). */}
       <section className="px-[22px] pt-[22px]">
         <p className="font-semibold text-[12px] tracking-[0.22em] text-primary uppercase">
-          {todayDay
-            ? week != null
-              ? `${t.weekdays[today]} — ${t.home.week} ${week}`
-              : t.weekdays[today]
-            : t.home.restDayEyebrow}
+          {t.home.round} {state.displayRound}
         </p>
         <h1 className="mt-2 font-display text-[56px] font-bold leading-[0.92] tracking-[0.01em] uppercase">
-          {todayDay ? shortDayName(todayDay.name) : t.home.restDayTitle}
+          {forgedName ??
+            (state.isRestDay
+              ? t.home.restDayTitle
+              : (nextName ?? t.home.noPlanDaysTitle))}
         </h1>
-        <p className="mt-2.5 text-[12px] tracking-[0.18em] text-muted-foreground uppercase">
-          {(() => {
-            if (!todayDay) return t.home.restDayBody;
-            const n = counts.get(todayDay.id) ?? 0;
-            const base = `${n} ${n === 1 ? t.home.exercise : t.home.exercises}`;
-            return readyCount > 0
-              ? `${base} · ${readyCount} ${t.home.liftsReady}`
-              : base;
-          })()}
-        </p>
+        {!forgedName && (
+          <p className="mt-2.5 text-[12px] tracking-[0.18em] text-muted-foreground uppercase">
+            {(() => {
+              if (state.isRestDay) {
+                return nextName
+                  ? `${joinWords(t.home.restNoTraining, t.home.restNextUp, nextName)}.`
+                  : t.home.restNoTraining;
+              }
+              if (!nextDay) return t.home.noPlanDaysBody;
+              const n = counts.get(nextDay.id) ?? 0;
+              return [
+                `${n} ${n === 1 ? t.home.exercise : t.home.exercises}`,
+                readyCount > 0 ? `${readyCount} ${t.home.liftsReady}` : null,
+                lastTrained,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+            })()}
+          </p>
+        )}
 
-        {deload && (
+        {state.isDeload && (
           <div className="mt-3.5 flex items-center justify-between gap-2 rounded-[12px] bg-card px-3.5 py-2.5">
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Moon className="size-3.5 shrink-0" />
               {t.home.deloadNotice}
             </span>
             {/* Skipping is all-or-nothing: once a deload session exists this
-                week, hide the button — a mid-week skip would leave the split
-                half-deloaded (some days light, the others never deloaded). */}
-            {!deloadStarted && (
+                round, hide the button — skipping mid-round would leave the
+                split half-deloaded (some days light, the others never). */}
+            {!state.deloadStarted && (
               <form action={postponeDeloadAction}>
                 <button
                   type="submit"
@@ -245,42 +248,53 @@ export default async function Home() {
           </div>
         )}
 
-        {todayDay &&
-          (completedToday ? (
-            <div className="mt-3.5 flex h-[50px] items-center justify-center gap-2 rounded-[12px] border-[1.5px] border-success/40">
-              <Check className="size-[15px] text-success" strokeWidth={3} />
-              <span className="font-display text-[19px] font-semibold tracking-[0.14em] text-success uppercase">
-                {t.home.forgedToday}
-              </span>
-            </div>
-          ) : (
-            <form action={startSessionAction} className="mt-3.5">
-              <input type="hidden" name="dayId" value={todayDay.id} />
-              <button
-                type="submit"
-                className="flex h-[50px] w-full items-center justify-center gap-2.5 rounded-[12px] bg-primary text-primary-foreground transition-transform active:scale-[0.98]"
-              >
-                <span className="font-display text-[19px] font-semibold tracking-[0.14em] uppercase">
-                  {t.home.startWorkout}
+        {!state.isRestDay &&
+          (state.trainedToday ? (
+            <>
+              <div className="mt-3.5 flex h-[50px] items-center justify-center gap-2 rounded-[12px] border-[1.5px] border-success/40">
+                <Check className="size-[15px] text-success" strokeWidth={3} />
+                <span className="font-display text-[19px] font-semibold tracking-[0.14em] text-success uppercase">
+                  {t.home.forgedToday}
                 </span>
-                <ArrowRight className="size-4" strokeWidth={2.6} />
-              </button>
-            </form>
+              </div>
+              {nextName && (
+                <p className="mt-2 text-center text-[12px] tracking-[0.18em] text-muted-foreground uppercase">
+                  {joinWords(t.home.nextAfterToday, nextName)}
+                </p>
+              )}
+            </>
+          ) : (
+            nextDay && (
+              <form action={startSessionAction} className="mt-3.5">
+                <input type="hidden" name="dayId" value={nextDay.id} />
+                <button
+                  type="submit"
+                  className="flex h-[50px] w-full items-center justify-center gap-2.5 rounded-[12px] bg-primary text-primary-foreground transition-transform active:scale-[0.98]"
+                >
+                  <span className="font-display text-[19px] font-semibold tracking-[0.14em] uppercase">
+                    {t.home.startWorkout}
+                  </span>
+                  <ArrowRight className="size-4" strokeWidth={2.6} />
+                </button>
+              </form>
+            )
           ))}
 
-        {/* Off-plan workout — always available, including rest days and after
-            today's session is done. Never touches the scheduled day. */}
-        <form action={startFreestyleSessionAction} className="mt-2.5">
-          <button
-            type="submit"
-            className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[12px] border border-input text-muted-foreground transition-transform active:scale-[0.98]"
-          >
-            <Shuffle className="size-[13px]" strokeWidth={2.4} />
-            <span className="font-display text-[14px] font-semibold tracking-[0.14em] uppercase">
-              {t.home.freestyleWorkout}
-            </span>
-          </button>
-        </form>
+        {/* Off-plan workout — available after today's session too, but not on
+            a rest day. Never touches the round. */}
+        {!state.isRestDay && (
+          <form action={startFreestyleSessionAction} className="mt-2.5">
+            <button
+              type="submit"
+              className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[12px] border border-input text-muted-foreground transition-transform active:scale-[0.98]"
+            >
+              <Shuffle className="size-[13px]" strokeWidth={2.4} />
+              <span className="font-display text-[14px] font-semibold tracking-[0.14em] uppercase">
+                {t.home.freestyleWorkout}
+              </span>
+            </button>
+          </form>
+        )}
       </section>
 
       {/* Coach's note */}
@@ -408,34 +422,43 @@ export default async function Home() {
         </section>
       )}
 
-      {/* Week rail */}
+      {/* Round rail */}
       <section className="mt-5">
         <div className="flex items-center justify-between px-[22px]">
           <span className="font-semibold text-[11px] tracking-[0.22em] text-muted-foreground uppercase">
-            {t.home.theWeek}
+            {t.home.thisRound}
           </span>
           <span className="font-display text-[15px] font-semibold tracking-[0.1em]">
-            {weekDoneCount}{" "}
+            {state.doneDayIds.size}{" "}
             <span className="text-muted-foreground">
-              / {days.length} {t.home.weekDone.toUpperCase()}
+              / {days.length} {t.home.roundDone.toUpperCase()}
             </span>
           </span>
         </div>
         <div className="mt-2.5 flex gap-2 overflow-x-auto px-[22px] pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {days.map((day) => (
-            <WeekDayCard
+          {days.map((day, i) => (
+            <RoundDayCard
               key={day.id}
               dayId={day.id}
               dayName={day.name}
-              weekday={day.dayOfWeek}
-              isToday={day.dayOfWeek === today}
-              isDone={weekCompletions.dayIds.has(day.id)}
+              position={i + 1}
+              isNext={day.id === nextDay?.id}
+              isDone={state.doneDayIds.has(day.id)}
+              disabled={state.isRestDay}
+              nextDayName={nextDay?.name ?? null}
+              trainedToday={state.trainedToday}
               exerciseCount={counts.get(day.id) ?? 0}
             />
           ))}
         </div>
 
-        {/* Entry to the program editor — the rail shows the week, this opens
+        {state.doneDayIds.size > 0 && (
+          <div className="mt-3 px-[22px] text-center">
+            <NewRoundButton />
+          </div>
+        )}
+
+        {/* Entry to the program editor — the rail shows the round, this opens
             the full split (otherwise /program has no navigation path). */}
         <div className="mt-3.5 px-[22px] text-center">
           <Link

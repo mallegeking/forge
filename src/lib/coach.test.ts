@@ -25,22 +25,23 @@ const session = (
 });
 
 describe("buildCoachingBrief — header", () => {
-  it("names the program, training week, and flags a deload week", () => {
+  it("names the program, training round, and flags a deload round", () => {
     const brief = buildCoachingBrief({
       programName: "PPL",
-      weekNumber: 4,
+      roundNumber: 8,
       isDeload: true,
       exercises: [],
     });
     expect(brief).toContain("PPL");
-    expect(brief).toContain("week 4");
-    expect(brief).toContain("DELOAD");
+    expect(brief).toContain("Training round 8");
+    expect(brief).toContain("DELOAD round");
+    expect(brief).not.toMatch(/week/i);
   });
 
   it("falls back to a get-started message when nothing is logged", () => {
     const brief = buildCoachingBrief({
       programName: "PPL",
-      weekNumber: 1,
+      roundNumber: 1,
       isDeload: false,
       exercises: [
         {
@@ -61,7 +62,7 @@ describe("buildCoachingBrief — header", () => {
 describe("buildCoachingBrief — progression flags", () => {
   const snap: CoachingSnapshot = {
     programName: "PPL",
-    weekNumber: 2,
+    roundNumber: 2,
     isDeload: false,
     exercises: [
       // Tops the range on the SECOND session at 100kg → ready to add weight.
@@ -118,7 +119,7 @@ describe("buildCoachingBrief — bounded session history", () => {
     const weights = [20, 19, 18, 17, 16, 15, 14, 1];
     const brief = buildCoachingBrief({
       programName: "X",
-      weekNumber: 1,
+      roundNumber: 1,
       isDeload: false,
       exercises: [
         {
@@ -174,7 +175,7 @@ describe("buildCoachNote", () => {
   it("collects ready and plateaued lifts; consolidating lifts stay quiet", () => {
     const note = buildCoachNote({
       programName: "PPL",
-      weekNumber: 2,
+      roundNumber: 2,
       isDeload: false,
       exercises: [readyEx, consolidateEx, plateauEx, buildingEx],
     });
@@ -187,7 +188,7 @@ describe("buildCoachNote", () => {
   it("returns null on a deload week (the hero already flags it)", () => {
     const note = buildCoachNote({
       programName: "PPL",
-      weekNumber: 4,
+      roundNumber: 4,
       isDeload: true,
       exercises: [readyEx, plateauEx],
     });
@@ -197,7 +198,7 @@ describe("buildCoachNote", () => {
   it("returns null when nothing is actionable", () => {
     const note = buildCoachNote({
       programName: "PPL",
-      weekNumber: 1,
+      roundNumber: 1,
       isDeload: false,
       exercises: [
         buildingEx,
@@ -218,7 +219,7 @@ describe("buildCoachingBrief — injuries", () => {
   it("surfaces an injury note so the coach can account for it", () => {
     const brief = buildCoachingBrief({
       programName: "PPL",
-      weekNumber: 1,
+      roundNumber: 1,
       isDeload: false,
       exercises: [
         {
@@ -238,7 +239,7 @@ describe("buildCoachingBrief — athlete notes", () => {
   it("carries the athlete's latest session note into the brief", () => {
     const brief = buildCoachingBrief({
       programName: "PPL",
-      weekNumber: 1,
+      roundNumber: 1,
       isDeload: false,
       exercises: [
         {
@@ -311,7 +312,7 @@ describe("buildExerciseTipBrief — consolidation + notes", () => {
       isDeload: true,
       recent: [rec(30, true, 7), rec(27.5, true, 9)],
     });
-    expect(brief).toContain("DELOAD week — today's target: 17.5kg");
+    expect(brief).toContain("DELOAD round — today's target: 17.5kg");
     expect(brief).toContain("2×8–10"); // halved sets, in header and status
     expect(brief).toContain("target 2×8–10"); // header shows adjusted rx
     expect(brief).toContain("never the normal working weight");
@@ -319,7 +320,7 @@ describe("buildExerciseTipBrief — consolidation + notes", () => {
 
   it("keeps the generic deload cue when there is no history to anchor on", () => {
     const brief = buildExerciseTipBrief({ ...base, isDeload: true });
-    expect(brief).toContain("DELOAD week — keep the load light");
+    expect(brief).toContain("DELOAD round — keep the load light");
   });
 });
 

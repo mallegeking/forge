@@ -17,7 +17,9 @@ The whole app follows a single rule: reps first, then weight. Hit the top of the
 ## Features
 
 - **Workout tracker.** An editable multi-day program with per-set logging, a rest timer, and inline "ready to add weight" hints from a pure progression engine.
-- **Smart progression.** Automatic deload weeks, plateau detection with break strategies, and reps-first to weight increment suggestions (compound +2.5 to 5 kg, isolation +1 to 2.5 kg).
+- **Rounds, not weekdays.** Your plan's days run in a fixed order you can rearrange. Home shows what is next; a round is one pass through the plan, so a missed day just waits instead of being skipped.
+- **Rest days.** Pick the weekdays you rest; no new workout can be started on them, and a session already underway can still be finished.
+- **Smart progression.** Automatic deload rounds (every fourth round), plateau detection with break strategies, and reps-first to weight increment suggestions (compound +2.5 to 5 kg, isolation +1 to 2.5 kg).
 - **AI coach.** A streaming chat coach grounded in your actual logged training. It works with Anthropic, OpenRouter, Google Gemini, OpenAI, or any OpenAI-compatible gateway, set up in-app or through env. If no provider is configured, the coach just stays off.
 - **Proactive coach note.** A glanceable home-screen note that flags plateaus and lifts ready for more load. It costs no model call, since it reads the progression flags directly, until you tap through to chat.
 - **Bodyweight tracker.** A weigh-in log with weekly averages and a trend chart.
@@ -59,6 +61,38 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) and unlock with your `APP_PASSCODE`.
 
+### Upgrading to rounds
+
+Forge now counts your plan in rounds instead of calendar weeks. A fresh install needs nothing extra. If you already have training history, move it over once.
+
+Both commands below work on the database named by `TURSO_DATABASE_URL` (with `TURSO_AUTH_TOKEN` for Turso). With neither set they silently work on a local `local.db` file in the current folder, so make sure they point at your real database. In the Docker Compose setup below, the `db-tools` service sets both the database (`data/local.db`) and the app's timezone for you. Rebuild it first, since `docker compose up --build` skips it:
+
+```bash
+docker compose build db-tools
+```
+
+1. Back up the database. With Docker Compose, copy `data/local.db`.
+2. Apply the schema change, and check it before you confirm:
+
+   ```bash
+   docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
+   ```
+
+   It prints the statements it is about to run and waits for your answer (it needs a terminal, which `docker compose run` provides). The only statement must be ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``. If it offers anything else, answer "No, abort" and stop.
+3. Deploy the new version (`docker compose up -d --build`).
+4. Run the cutover once, in the app's timezone (the week boundary is local time; `db-tools` has the app's `TZ`), before you use the new version at all: no workout, no plan edit, no "Restart at round 1". It re-orders each plan's days from their old weekdays and sets the round from your calendar training week, so anything done in the new version before it would be undone or mixed up.
+
+   ```bash
+   docker compose run --rm db-tools npm run db:cutover
+   ```
+
+   Its first line names the database it works on (`Database: /app/data/local.db` in Docker Compose); check that it is the one you mean. It then lists each plan and whether its day order changed, and ends with the round it set, for example `Rotation cutover complete: round 27, …`.
+5. Open the app and check that home shows that round number, not "Round 1".
+
+Running the cutover again does nothing. If the database has already been used in rounds in a way the cutover would undo (after "Restart at round 1", or with a round counter past your training week), it refuses and changes nothing.
+
+If you skip step 4 the app still works: it starts at round 1 with nothing done, and the deload rhythm restarts from there.
+
 ## Configuration
 
 All configuration lives in `.env.local`. See `.env.example` for the full annotated list.
@@ -84,6 +118,7 @@ The AI coach is optional. With no provider key it stays disabled, and you can al
 | `npm run db:push` | Apply the Drizzle schema to the database. |
 | `npm run db:generate` | Generate a SQL migration from the schema. |
 | `npm run db:seed` | Seed a starter program. |
+| `npm run db:cutover` | One-time upgrade of existing training history from weeks to rounds. |
 
 ## Project layout
 

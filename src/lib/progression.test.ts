@@ -8,8 +8,6 @@ import {
   topSetWeight,
   detectPlateau,
   computeTrainingWeek,
-  isDeloadWeek,
-  resolveDeload,
   deloadAdjust,
   deloadTargetWeightKg,
   type LoggedSet,
@@ -137,7 +135,7 @@ describe("detectPlateau", () => {
   });
 });
 
-describe("training week + deload cadence", () => {
+describe("training week", () => {
   // Weeks are Monday-aligned: they follow the program's calendar layout, not
   // the start date's own weekday. Jan 5 2026 is a Monday.
   const monday = new Date(2026, 0, 5);
@@ -157,18 +155,8 @@ describe("training week + deload cadence", () => {
     // keeps a deload week from straddling two program weeks.
     expect(computeTrainingWeek(friday, new Date(2026, 0, 12))).toBe(2);
   });
-  it("week 4 and 8 are deload weeks", () => {
+  it("counts week 4 three Mondays after the start", () => {
     expect(computeTrainingWeek(monday, new Date(2026, 0, 26))).toBe(4);
-    expect(isDeloadWeek(4)).toBe(true);
-    expect(isDeloadWeek(8)).toBe(true);
-    expect(isDeloadWeek(1)).toBe(false);
-    expect(isDeloadWeek(0)).toBe(false);
-  });
-  it("resolveDeload honors a skipped week, then resumes cadence", () => {
-    expect(resolveDeload(4, null)).toBe(true);
-    expect(resolveDeload(4, "4")).toBe(false); // skipped this one
-    expect(resolveDeload(5, "4")).toBe(false);
-    expect(resolveDeload(8, "4")).toBe(true); // cadence resumes
   });
 });
 

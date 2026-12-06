@@ -48,3 +48,12 @@ export function formatRelativeDay(
   if (days < 28) return `${Math.floor(days / 7)}${labels.weeksAgoSuffix}`;
   return date.toLocaleDateString(locale, { day: "numeric", month: "short" });
 }
+
+/**
+ * Join dictionary fragments and values with single spaces, dropping empty
+ * parts — a language may leave a prefix or suffix empty ("" + "Pull" +
+ * "jetzt starten?" → "Pull jetzt starten?").
+ */
+export function joinWords(...parts: (string | number)[]): string {
+  return parts.filter((p) => p !== "").join(" ");
+}

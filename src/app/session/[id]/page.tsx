@@ -1,12 +1,11 @@
 import { notFound } from "next/navigation";
 import {
   getSessionView,
-  getProgramDays,
   getProgramDayCounts,
-  getWeekCompletions,
   getExerciseLibrary,
-  isoWeekday,
 } from "@/lib/queries";
+import { getRoundState } from "@/lib/round";
+import { progressAfterSession } from "@/lib/rotation";
 import { SessionView } from "@/components/session/session-view";
 
 export default async function SessionPage({
@@ -18,33 +17,34 @@ export default async function SessionPage({
   const view = await getSessionView(id);
   if (!view) notFound();
 
-  // Extra context for the "Forged" receipt: weekly progress + what's next.
-  const [days, counts, weekCompletions, library] = await Promise.all([
-    getProgramDays(view.session.programId),
+  // Extra context for the "Forged" receipt: round progress + what's next.
+  const [state, counts, library] = await Promise.all([
+    getRoundState(),
     getProgramDayCounts(view.session.programId),
-    getWeekCompletions(),
     getExerciseLibrary(),
   ]);
 
-  const today = isoWeekday();
-  // The next training day in the rotation after today (wraps around the week).
-  const ordered = [...days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
-  const nextDay =
-    ordered.find((d) => d.dayOfWeek > today) ?? ordered[0] ?? null;
-
-  // Week progress as it will read once THIS session completes. Counting by day
-  // id (not +1 blindly) keeps it right when a day is re-done in the same week.
-  const weekDoneAfter = weekCompletions.dayIds.has(view.session.dayId)
-    ? weekCompletions.count
-    : weekCompletions.count + 1;
+  // Progress and next day as they will read once THIS session completes —
+  // both ways, since sets are logged after this render: the receipt picks by
+  // the set count it finishes with (a session with no sets counts nothing).
+  const after = (setCount: number) => {
+    const { doneCount, next } = progressAfterSession({
+      days: state.days,
+      round: state.round,
+      doneDayIds: state.doneDayIds,
+      storedRound: state.storedRound,
+      session: { ...view.session, setCount },
+    });
+    const nextDay = next ? state.days.find((d) => d.id === next.id) : null;
+    return { done: doneCount, nextDay: nextDay ? { name: nextDay.name } : null };
+  };
 
   return (
     <SessionView
       view={view}
-      weekTotal={days.length}
-      weekDoneAfter={weekDoneAfter}
+      roundTotal={state.days.length}
+      roundAfter={{ withSets: after(1), withoutSets: after(0) }}
       exerciseCount={counts.get(view.session.dayId) ?? view.exercises.length}
-      nextDay={nextDay ? { name: nextDay.name, weekday: nextDay.dayOfWeek } : null}
       library={library}
     />
   );
