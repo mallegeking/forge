@@ -8,14 +8,21 @@ import {
   setLogs,
   sessionExerciseNotes,
   sessionTips,
-  settings,
   bodyweightLogs,
   progressPhotos,
   type ExerciseType,
 } from "@/db/schema";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { computeTrainingWeek, resolveDeload } from "@/lib/progression";
+import { computeTrainingWeek } from "@/lib/progression";
+import { getSetting, setSetting } from "@/lib/settings-store";
+import { ROUND_KEYS, ensureRoundCurrent } from "@/lib/round";
+import {
+  isRestDay,
+  isoWeekday,
+  mayStartSession,
+  parseRestWeekdays,
+} from "@/lib/rotation";
 import {
   FREESTYLE_DAY_ID,
   FREESTYLE_PROGRAM_ID,
@@ -24,28 +31,21 @@ import {
 
 // --- Settings (key/value app state) ---
 
-export async function getSetting(key: string): Promise<string | null> {
-  const [row] = await db.select().from(settings).where(eq(settings.key, key));
-  return row?.value ?? null;
-}
-
-export async function setSetting(key: string, value: string) {
-  const existing = await getSetting(key);
-  if (existing === null) {
-    await db.insert(settings).values({ key, value });
-  } else {
-    await db.update(settings).set({ value }).where(eq(settings.key, key));
-  }
-}
+// Moved to settings-store.ts; re-exported so existing imports keep working.
+export { getSetting, setSetting } from "@/lib/settings-store";
 
 // --- Sessions ---
 
 /**
  * Start today's session for a day, or resume one already in progress today.
- * Records the training-week number, and seeds the training start date the very
- * first time a session is created (that's when week counting begins).
+ * A new session is refused (null) on a rest weekday. Otherwise it belongs to
+ * the current round (moving the round on first if it is complete) and takes
+ * the round's deload flag. Also records the training-week number, and seeds
+ * the training start date the very first time a session is created.
  */
-export async function startOrResumeSession(dayId: string): Promise<string> {
+export async function startOrResumeSession(
+  dayId: string
+): Promise<string | null> {
   const [day] = await db
     .select()
     .from(programDays)
@@ -53,13 +53,6 @@ export async function startOrResumeSession(dayId: string): Promise<string> {
   if (!day) throw new Error(`Unknown program day: ${dayId}`);
 
   const now = new Date();
-
-  let startIso = await getSetting("trainingStartDate");
-  if (!startIso) {
-    startIso = now.toISOString();
-    await setSetting("trainingStartDate", startIso);
-  }
-  const weekNumber = computeTrainingWeek(new Date(startIso), now);
 
   // Resume an unfinished session for this day logged earlier today.
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -76,11 +69,13 @@ export async function startOrResumeSession(dayId: string): Promise<string> {
       )
     )
     .orderBy(desc(workoutSessions.performedAt));
+  if (!mayStartSession(await isRestDayAt(now), existing !== undefined)) {
+    return null;
+  }
   if (existing) return existing.id;
 
-  // Deload every 4th week, unless the athlete postponed this week's deload.
-  const postponed = await getSetting("deloadPostponedWeek");
-  const isDeload = resolveDeload(weekNumber, postponed);
+  const round = await ensureRoundCurrent(now);
+  const weekNumber = await currentTrainingWeek(now);
 
   const id = nanoid();
   await db.insert(workoutSessions).values({
@@ -89,7 +84,8 @@ export async function startOrResumeSession(dayId: string): Promise<string> {
     dayId,
     performedAt: now,
     weekNumber,
-    isDeload,
+    roundNumber: round.round,
+    isDeload: round.isDeload,
   });
   return id;
 }
@@ -136,18 +132,13 @@ async function ensureFreestyleDay(): Promise<void> {
  * day: training off-plan must not tick off a workout you still intend to do.
  *
  * The reserved day carries no prescriptions; the session's exercises are
- * whatever gets logged into it.
+ * whatever gets logged into it. Like a plan session, a new one is refused
+ * (null) on a rest weekday and is stamped with the current round.
  */
-export async function startFreestyleSession(): Promise<string> {
+export async function startFreestyleSession(): Promise<string | null> {
   await ensureFreestyleDay();
 
   const now = new Date();
-  let startIso = await getSetting("trainingStartDate");
-  if (!startIso) {
-    startIso = now.toISOString();
-    await setSetting("trainingStartDate", startIso);
-  }
-  const weekNumber = computeTrainingWeek(new Date(startIso), now);
 
   // Resume an unfinished freestyle session from earlier today rather than
   // starting a second one (same rule as scheduled sessions).
@@ -165,7 +156,13 @@ export async function startFreestyleSession(): Promise<string> {
       )
     )
     .orderBy(desc(workoutSessions.performedAt));
+  if (!mayStartSession(await isRestDayAt(now), existing !== undefined)) {
+    return null;
+  }
   if (existing) return existing.id;
+
+  const round = await ensureRoundCurrent(now);
+  const weekNumber = await currentTrainingWeek(now);
 
   const id = nanoid();
   await db.insert(workoutSessions).values({
@@ -174,6 +171,7 @@ export async function startFreestyleSession(): Promise<string> {
     dayId: FREESTYLE_DAY_ID,
     performedAt: now,
     weekNumber,
+    roundNumber: round.round,
     // A freestyle workout is whatever you make it — the planned deload applies
     // to the plan, so don't stamp these as deload sessions (which would also
     // exclude them from progression history).
@@ -182,21 +180,44 @@ export async function startFreestyleSession(): Promise<string> {
   return id;
 }
 
+/** Today is one of the athlete's rest weekdays. */
+async function isRestDayAt(now: Date): Promise<boolean> {
+  const rest = parseRestWeekdays(await getSetting(ROUND_KEYS.restWeekdays));
+  return isRestDay(isoWeekday(now), rest);
+}
+
 /**
- * Restart the program clock: week counting (and with it the deload cadence)
- * begins again today. Logged sessions, weights, and bodyweight are untouched.
+ * Training week for a session created now, seeding the training start date the
+ * very first time (that's when week counting begins).
+ */
+async function currentTrainingWeek(now: Date): Promise<number> {
+  let startIso = await getSetting("trainingStartDate");
+  if (!startIso) {
+    startIso = now.toISOString();
+    await setSetting("trainingStartDate", startIso);
+  }
+  return computeTrainingWeek(new Date(startIso), now);
+}
+
+/**
+ * Restart the program clock: week counting begins again today, and the
+ * displayed round starts over at 1 (with it the deload cadence). The round
+ * identity still moves forward, so no old session carries the new round.
+ * Logged sessions, weights, and bodyweight are untouched.
  */
 export async function resetTrainingProgress() {
   await setSetting("trainingStartDate", new Date().toISOString());
-  await setSetting("deloadPostponedWeek", "");
+  const stored = Number(await getSetting(ROUND_KEYS.current));
+  const current = Number.isInteger(stored) && stored >= 1 ? stored : 1;
+  await setSetting(ROUND_KEYS.current, String(current + 1));
+  await setSetting(ROUND_KEYS.base, String(current));
+  await setSetting(ROUND_KEYS.postponed, "");
 }
 
-/** Skip the deload for the current training week (recorded against that week). */
+/** Skip the deload for the current round (recorded against that round). */
 export async function postponeDeload() {
-  const startIso = await getSetting("trainingStartDate");
-  if (!startIso) return;
-  const week = computeTrainingWeek(new Date(startIso), new Date());
-  await setSetting("deloadPostponedWeek", String(week));
+  const { round } = await ensureRoundCurrent();
+  await setSetting(ROUND_KEYS.postponed, String(round));
 }
 
 export async function completeSession(sessionId: string) {

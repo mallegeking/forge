@@ -31,7 +31,7 @@ import {
   summarizeExerciseSession,
 } from "@/lib/progression";
 import type { RepRange, Readiness } from "@/lib/progression";
-import { getSetting } from "@/lib/mutations";
+import { getSetting } from "@/lib/settings-store";
 import type {
   CoachingSnapshot,
   ExerciseSnapshot,
