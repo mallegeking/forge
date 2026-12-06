@@ -59,6 +59,19 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) and unlock with your `APP_PASSCODE`.
 
+### Upgrading to rounds
+
+Forge now counts your plan in rounds instead of calendar weeks. A fresh install needs nothing extra. If you already have training history, move it over once:
+
+1. Back up the database.
+2. Run `npm run db:push` and check that the only change offered is adding `round_number` to `workout_sessions`.
+3. Deploy the new version.
+4. Run `npm run db:cutover` once, in the same timezone the app runs in, before your first workout on the new version.
+
+The cutover makes your current training week the current round, puts this week's sessions into it, and orders each plan's days by their old weekdays. Running it again does nothing. With Docker, rebuild the tools image first (`docker compose build db-tools`, since `up --build` skips it), then run the commands through `db-tools` as in the setup below. That container does not set a timezone, so pass the app's one for the cutover, for example `docker compose run --rm -e TZ=Europe/Berlin db-tools npm run db:cutover` (use your `TZ` if you set one).
+
+If you skip step 4 the app still works: it starts at round 1 with nothing done, and the deload rhythm restarts from there.
+
 ## Configuration
 
 All configuration lives in `.env.local`. See `.env.example` for the full annotated list.
@@ -84,6 +97,7 @@ The AI coach is optional. With no provider key it stays disabled, and you can al
 | `npm run db:push` | Apply the Drizzle schema to the database. |
 | `npm run db:generate` | Generate a SQL migration from the schema. |
 | `npm run db:seed` | Seed a starter program. |
+| `npm run db:cutover` | One-time upgrade of existing training history from weeks to rounds. |
 
 ## Project layout
 

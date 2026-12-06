@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   isSessionDone, doneDayIds, nextUp, isRoundComplete, isDeloadRound,
   resolveRound, parseRestWeekdays, isRestDay, mayStartSession,
-  resequenceByWeekday, daysBetween, isoWeekday, type RoundSession,
+  resequenceByWeekday, daysBetween, isoWeekday, startOfIsoWeek, type RoundSession,
 } from "./rotation";
 
 const days = [
@@ -140,5 +140,10 @@ describe("helpers", () => {
   it("isoWeekday is Monday-first", () => {
     expect(isoWeekday(at(6))).toBe(7); // 2026-12-06 is a Sunday
     expect(isoWeekday(at(7))).toBe(1);
+  });
+  it("startOfIsoWeek is Monday 00:00 local time", () => {
+    expect(startOfIsoWeek(at(6, 23, 59))).toEqual(new Date(2026, 10, 30)); // Sunday -> previous Monday
+    expect(startOfIsoWeek(new Date(2026, 10, 30))).toEqual(new Date(2026, 10, 30)); // Monday 00:00 -> itself
+    expect(startOfIsoWeek(at(2, 12))).toEqual(new Date(2026, 10, 30)); // Wednesday
   });
 });

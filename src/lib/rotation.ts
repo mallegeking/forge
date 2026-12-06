@@ -169,6 +169,15 @@ export function isoWeekday(date = new Date()): number {
   return ((date.getDay() + 6) % 7) + 1;
 }
 
+/** Monday 00:00 local time of `date`'s ISO week (the app's calendar week). */
+export function startOfIsoWeek(date: Date): Date {
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate() - (isoWeekday(date) - 1)
+  );
+}
+
 function byOrder(days: RoundDay[]): RoundDay[] {
   return [...days].sort((a, b) => a.orderIndex - b.orderIndex);
 }
