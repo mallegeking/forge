@@ -119,10 +119,20 @@ order, followed by the catch-up day.
 - **Next up** is the first day in order that is not done.
 - The athlete may start any other day instead; the app asks for
   confirmation as it does today. The skipped day stays next.
-- When every regular day is done, the catch-up day is next (section 4).
-- The round ends, and the counter goes up by one, when the catch-up session
-  is completed, when the athlete skips catch-up, when there is nothing to
-  catch up on, or when the athlete presses "Start a new round" mid-round.
+- The catch-up day is the last day of the round and otherwise behaves like
+  any other day (section 4). It becomes next once every regular day is
+  done. Like any day it can be started earlier, with confirmation; it then
+  uses the leftovers of the days trained so far, and the untrained regular
+  days stay next afterwards. **(call)**
+- Catch-up happens at most once per round. Work skipped on days trained
+  after an early catch-up is not carried anywhere.
+- The round ends, and the counter goes up by one, as soon as every regular
+  day is done and catch-up is settled. Catch-up is settled when its session
+  is completed, when the athlete skips it, when there are no leftovers, or
+  when the round is a deload round. "Skip catch-up" is offered once
+  catch-up is next.
+- "Start a new round" ends the round at any point and abandons whatever is
+  not done. It is the only way to leave a regular day untrained.
 - After a long break the round resumes where it stopped. "Start a new
   round" is always available in the round view for a clean restart.
 - An unfinished session behaves as today: it resumes on the same date and
@@ -210,9 +220,18 @@ hamstrings, glutes, calves, abs, lower back.
 
 - The built-in catalog carries tags for every entry; picking from it copies
   them onto the exercise.
-- Existing exercises are filled in once by exact name match against the
-  catalog and the seed list, never overwriting a value. The author drafts
-  the tags; the athlete reviews them.
+- No tag data exists yet. Writing it is part of the build: primary and
+  secondary muscles for every catalog entry, plus a name map for the seed
+  exercises that have no catalog twin (for example "Pull-Ups or Lat
+  Pulldown", "Horizontal Cable Row").
+- Existing exercises are filled in once by exact name match against that
+  data, never overwriting a value. Exercises the athlete renamed or created
+  will not match and show up as untagged.
+- **Review gate.** Before the fill runs against the live database, the
+  athlete is shown the drafted tags for the exercises in their own library
+  as a readable table and approves or corrects them. **(call)** Catalog
+  entries they do not use need no review; those can be corrected in the app
+  when picked.
 - Tags are editable in the exercise panel of the program editor. An
   exercise without tags is flagged there, and counts for no muscle until
   tagged.
