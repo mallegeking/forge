@@ -1,6 +1,7 @@
 # Rotation, rest days and the catch-up day
 
-Design, 2026-12-06. Status: awaiting approval.
+Design, 2026-12-06. Status: approved by the athlete on 2026-12-06, with the
+rep-range work (section 5) deferred.
 
 Lines marked **(call)** are decisions made while writing this design, not
 things the athlete asked for. They are sensible defaults and can be changed.
@@ -33,7 +34,6 @@ catch-up session.
 4. A catch-up day ends each round. Its exercise list is worked out by the
    app from the round's leftovers, favouring skipped musts and then the
    muscles that got the least work.
-5. A rep range that has been set is never silently replaced by 8–12.
 
 ## Non-goals
 
@@ -44,6 +44,8 @@ catch-up session.
   works with the coach switched off.
 - Outside volume targets ("12 sets per muscle per week"). The yardstick is
   the athlete's own plan.
+- The rep-range reset (section 5). Deferred: the athlete will reproduce it
+  and report where it happens before anything is changed.
 - Changes to the progression rules (reps first, then weight; consolidation;
   plateau detection).
 - Reminders, notifications or calendar scheduling.
@@ -289,7 +291,12 @@ Catch-up is enabled per plan, on by default. **(call)** Whether the current
 "Arms & Shoulders" day stays alongside it is the athlete's choice in the
 program editor; this project does not remove it.
 
-### 5. Rep ranges that stay set
+### 5. Rep ranges that stay set (deferred, not part of this build)
+
+The athlete asked to leave this out until they have reproduced the problem
+and can say where it happens. The analysis below is kept for that later
+work. One part is not deferred because catch-up needs it: a leftover keeps
+the sets and rep range of the day it was skipped on (section 4).
 
 Three causes of an unexpected 8–12 were found by reading the code. Which one
 the athlete hits was not confirmed, so all three are fixed.
@@ -330,10 +337,9 @@ All additive:
 
 ### 7. Build order
 
-1. Rep-range fixes. Small and independent.
-2. Rotation: rounds, next up, round rail, deload by round, rest days,
+1. Rotation: rounds, next up, round rail, deload by round, rest days,
    cutover.
-3. Catch-up: must/extra, muscle tags, leftovers, suggestion, catch-up
+2. Catch-up: must/extra, muscle tags, leftovers, suggestion, catch-up
    session.
 
 Each stage is usable on its own and can ship separately.
@@ -345,8 +351,7 @@ Pure modules with unit tests, in the style of `progression.test.ts`:
 - rotation: next up, out-of-order days, round completion, deload by round,
   postponement;
 - catch-up: owed-versus-paid including exercises on two days, untrained
-  days excluded, ranking, size cap, ordering, untagged exercises;
-- the rep-range resolver's fallback order.
+  days excluded, ranking, size cap, ordering, untagged exercises.
 
 The cutover and the additive schema change are verified against a copy of
 a real database backup (`local.db.bak-*`) before touching live data.
@@ -359,5 +364,4 @@ a real database backup (`local.db.bak-*`) before touching live data.
   section 1 hold.
 - Layout details of the next-up block, round rail, must/extra toggle and
   muscle editor, within the current visual style.
-- Debounce timing for saving sets and reps.
 - Wording of new strings in English and German.
