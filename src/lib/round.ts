@@ -406,8 +406,11 @@ async function getExerciseInfo(
   );
 }
 
-/** Id of the latest unfinished catch-up session started today, if any. */
-async function openCatchUpSessionToday(now: Date): Promise<string | null> {
+/**
+ * Id of the latest unfinished catch-up session started today, if any (any
+ * round). The one lookup for it: home's resume and startCatchUpSession agree.
+ */
+export async function openCatchUpSessionToday(now: Date): Promise<string | null> {
   const [start, end] = todayBounds(now);
   const [row] = await db
     .select({ id: workoutSessions.id })
@@ -496,7 +499,7 @@ async function completedPlanSessionToday(
 }
 
 /** Local midnight of `now`'s day and of the next. */
-function todayBounds(now: Date): [Date, Date] {
+export function todayBounds(now: Date): [Date, Date] {
   return [
     new Date(now.getFullYear(), now.getMonth(), now.getDate()),
     new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1),

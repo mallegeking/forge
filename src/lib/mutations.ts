@@ -24,6 +24,7 @@ import {
   getStoredRound,
   getStoredRoundProgress,
   isRestDayAt,
+  openCatchUpSessionToday,
 } from "@/lib/round";
 import { formatRestWeekdays, mayStartSession } from "@/lib/rotation";
 import {
@@ -229,20 +230,8 @@ async function ensureCatchUpDay(): Promise<void> {
  */
 export async function startCatchUpSession(): Promise<string | null> {
   const now = new Date();
-  const [startOfToday, startOfTomorrow] = todayBounds(now);
-  const [existing] = await db
-    .select({ id: workoutSessions.id })
-    .from(workoutSessions)
-    .where(
-      and(
-        eq(workoutSessions.dayId, CATCHUP_DAY_ID),
-        isNull(workoutSessions.completedAt),
-        gte(workoutSessions.performedAt, startOfToday),
-        lt(workoutSessions.performedAt, startOfTomorrow)
-      )
-    )
-    .orderBy(desc(workoutSessions.performedAt));
-  if (existing) return existing.id;
+  const existing = await openCatchUpSessionToday(now);
+  if (existing) return existing;
   if (!mayStartSession(await isRestDayAt(now), false)) return null;
 
   const round = await ensureRoundCurrent(now);
@@ -378,14 +367,6 @@ async function isCatchUpSession(sessionId: string): Promise<boolean> {
     .from(workoutSessions)
     .where(eq(workoutSessions.id, sessionId));
   return session?.dayId === CATCHUP_DAY_ID;
-}
-
-/** Local midnight of `now`'s day and of the next. */
-function todayBounds(now: Date): [Date, Date] {
-  return [
-    new Date(now.getFullYear(), now.getMonth(), now.getDate()),
-    new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1),
-  ];
 }
 
 /**
