@@ -136,7 +136,7 @@ docker compose build db-tools
    ```
 
    Its first line names the database it reads (`Database: /app/data/local.db` in Docker Compose); check that it is the one you mean. Then read the table. Exercises you renamed or created yourself show `no match`.
-5. If a drafted tag is wrong, either have it corrected in the tag data before step 6, or fix it in the app afterwards (the exercise panel in the program editor). The fill never overwrites a tag that is already set.
+5. If a drafted tag is wrong, either tell the developer what is wrong so the tag data is fixed before step 6, or fix it in the app afterwards (the exercise panel in the program editor). The fill never overwrites a tag that is already set.
 6. Write the tags:
 
    ```bash
