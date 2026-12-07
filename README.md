@@ -74,14 +74,20 @@ Both commands below work on the database named by `TURSO_DATABASE_URL` (with `TU
 docker compose build db-tools
 ```
 
-1. Back up the database. With Docker Compose, copy `data/local.db`.
+1. Back up the database. Stop the app first, so nothing writes while you copy:
+
+   ```bash
+   docker compose stop app
+   ```
+
+   Then copy `data/local.db` together with any `data/local.db-wal` or `data/local.db-shm` file beside it, and keep the copies together.
 2. Apply the schema change, and check it before you confirm:
 
    ```bash
    docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
    ```
 
-   It prints the statements it is about to run and waits for your answer (it needs a terminal, which `docker compose run` provides). The only statement must be ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``. If it offers anything else, answer "No, abort" and stop.
+   It prints the statements it is about to run and waits for your answer (it needs a terminal, which `docker compose run` provides). With a version of Forge from before the catch-up day, the only statement must be ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``. With this version it offers that statement and seven more for the catch-up day: answer "No, abort" and follow "Both upgrades at once" under "Upgrading to the catch-up day" instead. If it offers anything else, answer "No, abort" and stop.
 3. Deploy the new version (`docker compose up -d --build`).
 4. Run the cutover once, in the app's timezone (the week boundary is local time; `db-tools` has the app's `TZ`), before you use the new version at all: no workout, no plan edit, no "Restart at round 1". It re-orders each plan's days from their old weekdays and sets the round from your calendar training week, so anything done in the new version before it would be undone or mixed up.
 
@@ -100,7 +106,7 @@ If you skip step 4 the app still works: it starts at round 1 with nothing done, 
 
 This version adds musts and extras, muscle tags and the catch-up day. A fresh install needs nothing extra. On a database you already train with, the new version reads new columns, so they must exist before it serves a request.
 
-Do "Upgrading to rounds" first if you have not. Otherwise step 2 below also offers ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``: answer "No, abort" and do the rounds upgrade first.
+There are two paths, depending on whether your database has had the rounds upgrade. Step 2 tells you which one applies: the push offers seven statements if it has, and eight (the same seven plus ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``) if it has not. Start with the steps below. If step 2 offers eight, answer "No, abort" and switch to "Both upgrades at once" below; the backup you made in step 1 serves for it.
 
 The commands work on the database the `db-tools` service points at (`data/local.db`), as in the rounds upgrade. Rebuild it first:
 
@@ -108,7 +114,13 @@ The commands work on the database the `db-tools` service points at (`data/local.
 docker compose build db-tools
 ```
 
-1. Back up the database. With Docker Compose, copy `data/local.db`.
+1. Back up the database. Stop the app first, so nothing writes while you copy:
+
+   ```bash
+   docker compose stop app
+   ```
+
+   Then copy `data/local.db` together with any `data/local.db-wal` or `data/local.db-shm` file beside it, and keep the copies together.
 2. Apply the schema change, and check it before you confirm:
 
    ```bash
@@ -127,7 +139,7 @@ docker compose build db-tools
    ALTER TABLE `programs` ADD `catch_up_size` integer
    ```
 
-   If it offers anything else, in particular any `delete from`, answer "No, abort" and stop.
+   If it offers these seven and ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``, answer "No, abort" and follow "Both upgrades at once" below. If it offers anything else, in particular any `delete from`, answer "No, abort" and stop.
 3. Deploy the new version (`docker compose up -d --build`). From this moment catch-up is on for the round you are in: every exercise reads as a must and none has muscle tags yet, so anything you skipped on a day already done this round counts as a skipped must. The round rail gains a catch-up card, and a round whose days are all done but which had not moved on yet now shows catch-up as next. "Skip catch-up" on home moves on without it; switching catch-up off in the program editor removes it until you have done steps 4 to 7.
 4. Look at the drafted muscle tags for your own exercises. This writes nothing:
 
@@ -136,7 +148,7 @@ docker compose build db-tools
    ```
 
    Its first line names the database it reads (`Database: /app/data/local.db` in Docker Compose); check that it is the one you mean. Then read the table. Exercises you renamed or created yourself show `no match`.
-5. If a drafted tag is wrong, either tell the developer what is wrong so the tag data is fixed before step 6, or fix it in the app afterwards (the exercise panel in the program editor). The fill never overwrites a tag that is already set.
+5. If a drafted tag is wrong, set the right one yourself before step 6: open the exercise in the program editor (the exercise panel) and set its muscles. The fill keeps a tag that is already set, so step 6 leaves your choice alone; an exercise with only secondary muscles set is kept too.
 6. Write the tags:
 
    ```bash
@@ -146,6 +158,41 @@ docker compose build db-tools
 7. In the program editor, tag the `no match` exercises and mark your extras. Until you mark extras, every exercise you skip shows up as a skipped must; an exercise without tags counts for no muscle.
 
 Catch-up is on for every plan, with room for 6 exercises, until you change that in the program editor.
+
+#### Both upgrades at once
+
+Use this path when step 2 above offered eight statements: your database has not had the rounds upgrade, and this version does both upgrades in one push. Rebuild `db-tools` first, as above.
+
+1. Back up the database, as in step 1 above: stop the app (`docker compose stop app`), then copy `data/local.db` together with any `-wal` or `-shm` file beside it. If you came here from step 2 above, the backup you made there is this backup.
+2. Apply the schema change, and check it before you confirm:
+
+   ```bash
+   docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
+   ```
+
+   It must offer exactly these eight statements, in any order, and nothing else:
+
+   ```
+   CREATE TABLE `catch_up_entries` (...)
+   CREATE UNIQUE INDEX `catch_up_entries_session_id_exercise_id_unique` ON `catch_up_entries` (`session_id`,`exercise_id`)
+   ALTER TABLE `exercises` ADD `primary_muscle` text
+   ALTER TABLE `exercises` ADD `secondary_muscles` text
+   ALTER TABLE `program_day_exercises` ADD `is_extra` integer
+   ALTER TABLE `programs` ADD `catch_up_enabled` integer
+   ALTER TABLE `programs` ADD `catch_up_size` integer
+   ALTER TABLE `workout_sessions` ADD `round_number` integer
+   ```
+
+   If it offers anything else, in particular any `delete from`, answer "No, abort" and stop.
+3. Deploy the new version (`docker compose up -d --build`).
+4. Run the cutover at once, before you use the app at all: no workout, no plan edit, no "Restart at round 1". Everything said about it in step 4 of "Upgrading to rounds" holds here.
+
+   ```bash
+   docker compose run --rm db-tools npm run db:cutover
+   ```
+
+   Check that its first line names the database you mean, and that it ends with the round it set. Then open the app and check that home shows that round number, not "Round 1". What step 3 of the catch-up upgrade says about catch-up being on for the round you are in holds from here.
+5. Go on with steps 4 to 7 of the catch-up upgrade above: look at the drafted tags, fix any that are wrong in the program editor, write the tags, then tag the `no match` exercises and mark your extras.
 
 ## Configuration
 
