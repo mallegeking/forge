@@ -30,6 +30,8 @@ export const en = {
     aiOverloaded: "The model is briefly overloaded. Retrying usually works.",
     aiAuthError: "The provider rejected the API key — check the coach settings.",
     aiUnreachable: "Couldn't reach the model. Check your connection and retry.",
+    /** Tag on an extra (skippable) exercise wherever a day's list is shown. */
+    extraTag: "extra",
   },
 
   weekdays: [
@@ -335,6 +337,15 @@ export const en = {
     injuryNotePlaceholder: "Injury note (optional)…",
     editExerciseHint:
       "Changes apply everywhere this exercise appears — history and charts stay attached.",
+    must: "Must",
+    extra: "Extra",
+    catchUpDay: "Catch-up day",
+    catchUpHint: "Ends each round with a session built from what you skipped.",
+    catchUpSize: "Exercises at most",
+    primaryMuscle: "Primary muscle",
+    secondaryMuscles: "Secondary muscles",
+    muscleNotSet: "Not set",
+    noMuscleSet: "No muscle set",
   },
 
   session: {

@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Trash2,
   Check,
+  Minus,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -23,8 +24,11 @@ import { useT } from "@/components/i18n/i18n-provider";
 import { ExercisePicker } from "@/components/program/exercise-picker";
 import type { DayExercise } from "@/lib/queries";
 import type { Program, ProgramDay, Exercise, ExerciseType } from "@/db/schema";
+import { MUSCLES, parseMuscle, parseSecondaryMuscles, type Muscle } from "@/lib/muscles";
+import { catchUpSizeOf, MAX_CATCHUP_SIZE, MIN_CATCHUP_SIZE } from "@/lib/catchup";
 import {
   updatePrescriptionAction,
+  setPrescriptionExtraAction,
   removePrescriptionAction,
   reorderPrescriptionAction,
   swapPrescriptionExerciseAction,
@@ -39,6 +43,7 @@ import {
   archiveProgramAction,
   restoreProgramAction,
   setActiveProgramAction,
+  setCatchUpSettingsAction,
 } from "@/app/actions";
 
 export type DayBlock = { day: ProgramDay; exercises: DayExercise[] };
@@ -240,6 +245,7 @@ function CollapsibleDays({
                         <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
                       )}
                       <span className="truncate">{ex.name}</span>
+                      {ex.isExtra && <ExtraTag />}
                     </Link>
                     <span className="shrink-0 font-display text-[14px] font-semibold tracking-[0.08em] text-muted-foreground">
                       {ex.targetSets} × {ex.repMin}–{ex.repMax}
@@ -257,6 +263,16 @@ function CollapsibleDays({
         );
       })}
     </div>
+  );
+}
+
+/** Marks an extra (skippable) exercise in view mode; musts carry nothing. */
+function ExtraTag() {
+  const t = useT();
+  return (
+    <span className="shrink-0 rounded-full border border-foreground/15 px-1.5 py-px text-[10px] tracking-[0.08em] text-muted-foreground">
+      {t.common.extraTag}
+    </span>
   );
 }
 
@@ -355,6 +371,9 @@ function ProgramManager({
           {open ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
         </Button>
       </div>
+
+      {/* Keyed by plan: switching plans in edit mode starts from its values. */}
+      <CatchUpSettings key={program.id} program={program} />
 
       {open && (
         <div className="mt-2 flex flex-col gap-1.5 px-3 pb-1">
@@ -464,6 +483,77 @@ function ProgramManager({
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * The plan's catch-up switch and, while it is on, its size. Stored nulls read
+ * as on and the default size.
+ */
+function CatchUpSettings({ program }: { program: Program }) {
+  const t = useT();
+  const [enabled, setEnabled] = useState(program.catchUpEnabled !== false);
+  const [size, setSize] = useState(catchUpSizeOf(program.catchUpSize));
+  const [, startTransition] = useTransition();
+  const run = (fn: () => Promise<unknown>) => startTransition(() => void fn());
+
+  const step = (delta: number) => {
+    const next = catchUpSizeOf(size + delta);
+    if (next === size) return;
+    setSize(next);
+    run(() => setCatchUpSettingsAction({ programId: program.id, size: next }));
+  };
+
+  return (
+    <div className="mx-3 mt-2 flex flex-col gap-2 rounded-lg bg-muted/40 px-2.5 py-2">
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={enabled}
+          onChange={(e) => {
+            const on = e.target.checked;
+            setEnabled(on);
+            run(() => setCatchUpSettingsAction({ programId: program.id, enabled: on }));
+          }}
+          className="mt-0.5 size-4 accent-[var(--primary)]"
+        />
+        <span className="flex flex-col">
+          <span className="text-sm">{t.program.catchUpDay}</span>
+          <span className="text-xs text-muted-foreground">{t.program.catchUpHint}</span>
+        </span>
+      </label>
+
+      {enabled && (
+        <div className="flex items-center justify-between gap-2 pl-6">
+          <span className="text-sm">{t.program.catchUpSize}</span>
+          <span className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={`${t.session.decrease} ${t.program.catchUpSize}`}
+              disabled={size <= MIN_CATCHUP_SIZE}
+              onClick={() => step(-1)}
+              className="flex size-8 items-center justify-center rounded-[9px] bg-foreground/[0.07] active:bg-foreground/[0.16] disabled:opacity-30"
+            >
+              <Minus className="size-3.5" strokeWidth={2.4} />
+            </button>
+            <span className="w-6 text-center font-display text-[20px] font-bold tabular-nums"
+            >
+              {size}
+            </span>
+            <button
+              type="button"
+              aria-label={`${t.session.increase} ${t.program.catchUpSize}`}
+              disabled={size >= MAX_CATCHUP_SIZE}
+              onClick={() => step(1)}
+              className="flex size-8 items-center justify-center rounded-[9px] bg-foreground/[0.07] active:bg-foreground/[0.16] disabled:opacity-30"
+            >
+              <Plus className="size-3.5" strokeWidth={2.4} />
+            </button>
+          </span>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -596,7 +686,19 @@ function PrescriptionRow({
   const [lo, setLo] = useState(rx.repMin);
   const [hi, setHi] = useState(rx.repMax);
   const [expanded, setExpanded] = useState(false);
+  const [isExtra, setIsExtra] = useState(rx.isExtra);
   const [, startTransition] = useTransition();
+  // Tags come with the library row; the marker clears once a save revalidates it.
+  const tags = library.find((e) => e.id === rx.exerciseId);
+  const primary = parseMuscle(tags?.primaryMuscle ?? null);
+
+  const toggleExtra = () => {
+    const next = !isExtra;
+    setIsExtra(next);
+    startTransition(
+      () => void setPrescriptionExtraAction({ id: rx.prescriptionId, isExtra: next })
+    );
+  };
 
   const commit = () => {
     const targetSets = Math.max(1, sets || 1);
@@ -637,16 +739,45 @@ function PrescriptionRow({
           </button>
         </div>
 
-        <button
-          type="button"
-          aria-label={`${t.program.editExercise}: ${rx.name}`}
-          aria-expanded={expanded}
-          onClick={() => setExpanded((e) => !e)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm"
-        >
-          <span className={`truncate ${expanded ? "text-primary" : ""}`}>{rx.name}</span>
-          <Pencil className="size-3 shrink-0 text-muted-foreground" />
-        </button>
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+          <button
+            type="button"
+            aria-label={`${t.program.editExercise}: ${rx.name}`}
+            aria-expanded={expanded}
+            onClick={() => setExpanded((e) => !e)}
+            className="flex w-full min-w-0 items-center gap-1.5 text-left text-sm"
+          >
+            <span className={`truncate ${expanded ? "text-primary" : ""}`}>{rx.name}</span>
+            <Pencil className="size-3 shrink-0 text-muted-foreground" />
+          </button>
+          <div className="flex flex-wrap items-center gap-1">
+            {/* One tap flips the slot between must and extra. */}
+            <button
+              type="button"
+              aria-label={`${isExtra ? t.program.extra : t.program.must}: ${rx.name}`}
+              aria-pressed={isExtra}
+              onClick={toggleExtra}
+              className={`rounded-[7px] px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.08em] uppercase transition-colors ${
+                isExtra
+                  ? "bg-foreground/[0.07] text-muted-foreground active:bg-foreground/[0.16]"
+                  : "bg-primary text-primary-foreground"
+              }`}
+            >
+              {isExtra ? t.program.extra : t.program.must}
+            </button>
+            {primary === null && (
+              <button
+                type="button"
+                aria-label={`${t.program.noMuscleSet}: ${rx.name}`}
+                onClick={() => setExpanded(true)}
+                className="flex items-center gap-1 rounded-[7px] px-1 py-0.5 text-[10px] text-destructive"
+              >
+                <AlertTriangle className="size-3 shrink-0" />
+                {t.program.noMuscleSet}
+              </button>
+            )}
+          </div>
+        </div>
 
         <div className="flex items-center gap-1 tabular-nums">
           <NumberCell value={sets} onChange={setSets} onCommit={commit} label={t.program.setsLabel} />
@@ -672,6 +803,8 @@ function PrescriptionRow({
         <ExerciseEditPanel
           key={rx.exerciseId}
           rx={rx}
+          primaryMuscle={primary}
+          secondaryMuscles={parseSecondaryMuscles(tags?.secondaryMuscles ?? null)}
           library={library}
           existingIds={existingIds}
           onClose={() => setExpanded(false)}
@@ -688,11 +821,15 @@ function PrescriptionRow({
  */
 function ExerciseEditPanel({
   rx,
+  primaryMuscle,
+  secondaryMuscles,
   library,
   existingIds,
   onClose,
 }: {
   rx: DayExercise;
+  primaryMuscle: Muscle | null;
+  secondaryMuscles: Muscle[];
   library: Exercise[];
   existingIds: Set<string>;
   onClose: () => void;
@@ -700,9 +837,35 @@ function ExerciseEditPanel({
   const t = useT();
   const [type, setType] = useState<ExerciseType>(rx.type);
   const [plus, setPlus] = useState(rx.isBodyweightPlus);
+  const [primary, setPrimary] = useState(primaryMuscle);
+  const [secondary, setSecondary] = useState(() => new Set(secondaryMuscles));
   const [swapping, setSwapping] = useState(false);
   const [, startTransition] = useTransition();
   const run = (fn: () => Promise<unknown>) => startTransition(() => void fn());
+
+  const changePrimary = (next: Muscle | null) => {
+    setPrimary(next);
+    // The server drops the primary from the secondaries; mirror it here.
+    if (next && secondary.has(next)) {
+      const rest = new Set(secondary);
+      rest.delete(next);
+      setSecondary(rest);
+    }
+    run(() => updateExerciseAction({ id: rx.exerciseId, primaryMuscle: next }));
+  };
+
+  const toggleSecondary = (muscle: Muscle) => {
+    const next = new Set(secondary);
+    if (next.has(muscle)) next.delete(muscle);
+    else next.add(muscle);
+    setSecondary(next);
+    run(() =>
+      updateExerciseAction({
+        id: rx.exerciseId,
+        secondaryMuscles: MUSCLES.filter((m) => next.has(m)),
+      })
+    );
+  };
 
   return (
     <div className="mx-4 mb-2.5 flex flex-col gap-2 rounded-xl border border-border bg-background/60 p-3">
@@ -755,6 +918,47 @@ function ExerciseEditPanel({
           </span>
         </span>
       </label>
+
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-sm">{t.program.primaryMuscle}</span>
+        <select
+          value={primary ?? ""}
+          onChange={(e) => changePrimary(parseMuscle(e.target.value))}
+          className="h-9 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring dark:bg-input/30"
+        >
+          <option value="">{t.program.muscleNotSet}</option>
+          {MUSCLES.map((m) => (
+            <option key={m} value={m}>
+              {t.muscles[m]}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm">{t.program.secondaryMuscles}</span>
+        <div className="flex flex-wrap gap-1">
+          {MUSCLES.map((m) => {
+            const on = secondary.has(m);
+            return (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={on}
+                disabled={m === primary}
+                onClick={() => toggleSecondary(m)}
+                className={`rounded-[7px] px-1.5 py-0.5 text-[11px] font-semibold transition-colors disabled:opacity-30 ${
+                  on
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-foreground/[0.07] text-muted-foreground active:bg-foreground/[0.16]"
+                }`}
+              >
+                {t.muscles[m]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <Input
         defaultValue={rx.injuryNote ?? ""}

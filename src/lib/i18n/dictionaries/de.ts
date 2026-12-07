@@ -31,6 +31,8 @@ export const de: Dictionary = {
       "Der Anbieter hat den API-Key abgelehnt — prüf die Coach-Einstellungen.",
     aiUnreachable:
       "Das Modell war nicht erreichbar. Prüf die Verbindung und versuch es erneut.",
+    /** Tag on an extra (skippable) exercise wherever a day's list is shown. */
+    extraTag: "extra",
   },
 
   weekdays: [
@@ -338,6 +340,16 @@ export const de: Dictionary = {
     injuryNotePlaceholder: "Verletzungshinweis (optional)…",
     editExerciseHint:
       "Änderungen gelten überall, wo diese Übung vorkommt — Verlauf und Diagramme bleiben erhalten.",
+    must: "Pflicht",
+    extra: "Extra",
+    catchUpDay: "Nachhol-Tag",
+    catchUpHint:
+      "Beendet jede Runde mit einer Einheit aus dem, was du ausgelassen hast.",
+    catchUpSize: "Übungen höchstens",
+    primaryMuscle: "Hauptmuskel",
+    secondaryMuscles: "Nebenmuskeln",
+    muscleNotSet: "Nicht gesetzt",
+    noMuscleSet: "Kein Muskel gesetzt",
   },
 
   session: {
