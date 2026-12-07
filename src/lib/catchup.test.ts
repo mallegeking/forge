@@ -85,9 +85,14 @@ describe("leftovers", () => {
     expect(leftovers({ listings, doneDayIds: bothDone, work: w })).toEqual([]);
   });
 
-  it("a catch-up session pays the earliest owed listing", () => {
+  it("a catch-up session pays nothing: its list stays frozen while sets are logged", () => {
     const w = [work("c", CATCHUP_DAY_ID, "press")];
-    expect(leftovers({ listings, doneDayIds: bothDone, work: w })).toEqual([armsPress]);
+    expect(leftovers({ listings, doneDayIds: bothDone, work: w })).toEqual([pushPress, armsPress]);
+  });
+
+  it("the same row on a Freestyle or another day pays the earliest owed listing", () => {
+    expect(leftovers({ listings, doneDayIds: bothDone, work: [work("f", "freestyle", "press")] })).toEqual([armsPress]);
+    expect(leftovers({ listings, doneDayIds: bothDone, work: [work("o", "legs", "press")] })).toEqual([armsPress]);
   });
 
   it("does not depend on the order of the work rows", () => {
@@ -136,6 +141,14 @@ describe("muscleTally", () => {
     expect(t.get("chest")).toEqual({ done: 0, planned: 7 });
     expect(t.get("triceps")).toEqual({ done: 0, planned: 3.5 });
     expect(t.get("biceps")).toEqual({ done: 0, planned: 3 });
+  });
+
+  it("gives no done credit for work in a catch-up session", () => {
+    const t = muscleTally({ listings: [], work: [work("c", CATCHUP_DAY_ID, "bench", 3)], exercises });
+    expect(t.get("chest")).toEqual({ done: 0, planned: 0 });
+    expect(t.get("triceps")).toEqual({ done: 0, planned: 0 });
+    const both = muscleTally({ listings: [], work: [work("c", CATCHUP_DAY_ID, "bench", 3), work("f", "free", "bench", 2)], exercises });
+    expect(both.get("chest")).toEqual({ done: 2, planned: 0 });
   });
 
   it("untagged and unknown exercises add nothing", () => {
@@ -290,6 +303,38 @@ describe("suggestCatchUp", () => {
       exercises: new Map([["fly", info("chest")]]), size: 6,
     });
     expect(pick).toMatchObject({ ...l, isMust: true });
+  });
+
+  it("catch-up work changes neither the picks nor their reasons", () => {
+    const listings = [
+      listing({ dayId: "push", dayOrder: 0, orderIndex: 0, exerciseId: "bench", targetSets: 4 }),
+      listing({ dayId: "push", dayOrder: 0, orderIndex: 1, exerciseId: "fly", targetSets: 3 }),
+      listing({ dayId: "pull", dayOrder: 1, orderIndex: 0, exerciseId: "curl", targetSets: 3, isExtra: true }),
+      listing({ dayId: "pull", dayOrder: 1, orderIndex: 1, exerciseId: "row", targetSets: 3 }),
+    ];
+    const exercises = new Map<string, ExerciseInfo>([
+      ["bench", info("chest", ["triceps"], "compound")],
+      ["fly", info("chest")],
+      ["curl", info("biceps")],
+      ["row", info("upper_back", ["biceps"], "compound")],
+    ]);
+    const doneDayIds = new Set(["push", "pull"]);
+    const roundWork = [work("s1", "push", "bench"), work("s2", "pull", "row")];
+    const suggest = (w: RoundWork[]) =>
+      suggestCatchUp({
+        leftovers: leftovers({ listings, doneDayIds, work: w }),
+        tally: muscleTally({ listings, work: w, exercises }),
+        exercises,
+        size: 6,
+      });
+    const before = suggest(roundWork);
+    expect(before.map((p) => p.exerciseId)).toEqual(["fly", "curl"]);
+    const withCatchUp = suggest([
+      ...roundWork,
+      work("c", CATCHUP_DAY_ID, "fly", 3),
+      work("c", CATCHUP_DAY_ID, "curl", 3),
+    ]);
+    expect(withCatchUp).toEqual(before);
   });
 
   it("no leftovers give no suggestion", () => {

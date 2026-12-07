@@ -53,9 +53,11 @@ export type RoundWork = {
  * What was skipped this round. Each listing on a done day is owed once; each
  * session that logged at least one set of an exercise pays once. A session
  * of day D pays D's own listing first; every other payment (Freestyle,
- * catch-up, another day, a second session of D) pays the exercise's
- * remaining owed listings in plan order. Unpaid listings return in plan
- * order. The result does not depend on the order of `work`.
+ * another day, a second session of D) pays the exercise's remaining owed
+ * listings in plan order. Catch-up sessions pay nothing: their list is frozen
+ * when they start, and catch-up settles by completing its session. Unpaid
+ * listings return in plan order. The result does not depend on the order of
+ * `work`.
  */
 export function leftovers(input: {
   listings: PlanListing[];
@@ -67,7 +69,7 @@ export function leftovers(input: {
   const unpaidOf = (exerciseId: string) =>
     owed.filter((l) => l.exerciseId === exerciseId && !paid.has(l));
 
-  const payments = input.work.filter((w) => w.sets >= 1);
+  const payments = countedWork(input.work).filter((w) => w.sets >= 1);
   const general: RoundWork[] = [];
   // Own-day payments first, so a general payment never takes a listing that
   // the day's own session would have paid.
@@ -87,10 +89,11 @@ export function leftovers(input: {
 export type MuscleTally = Map<Muscle, { done: number; planned: number }>;
 
 /**
- * `done` credits every work row, `planned` every listing at its target sets
- * (done days or not, musts and extras alike): 1 per set to the exercise's
- * primary muscle, 0.5 per set to each secondary. Untagged exercises and
- * exercises missing from `exercises` add nothing.
+ * `done` credits every work row except catch-up sessions' (see leftovers),
+ * `planned` every listing at its target sets (done days or not, musts and
+ * extras alike): 1 per set to the exercise's primary muscle, 0.5 per set to
+ * each secondary. Untagged exercises and exercises missing from `exercises`
+ * add nothing.
  */
 export function muscleTally(input: {
   listings: PlanListing[];
@@ -98,7 +101,7 @@ export function muscleTally(input: {
   exercises: Map<string, ExerciseInfo>;
 }): MuscleTally {
   const tally: MuscleTally = new Map(MUSCLES.map((m) => [m, { done: 0, planned: 0 }]));
-  for (const w of input.work) {
+  for (const w of countedWork(input.work)) {
     credit(tally, input.exercises.get(w.exerciseId), w.sets, "done");
   }
   for (const l of input.listings) {
@@ -232,6 +235,11 @@ export function roundProgress(input: {
   if (day) next = { kind: "day", id: day.id };
   else if (!complete && catchUp === "next") next = { kind: "catchUp" };
   return { done, total, next };
+}
+
+/** Work that counts towards the round's leftovers and tally: not catch-up's. */
+function countedWork(work: RoundWork[]): RoundWork[] {
+  return work.filter((w) => w.dayId !== CATCHUP_DAY_ID);
 }
 
 function byPlanOrder<T extends PlanListing>(listings: T[]): T[] {
