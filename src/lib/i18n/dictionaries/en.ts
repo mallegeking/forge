@@ -433,6 +433,10 @@ export const en = {
     coachHold: "Hold",
     coachPlateau: "Plateau",
     coachFirstTime: "First time",
+    // Catch-up session: removes an exercise with no set logged from the list.
+    dropExercise: "Drop from this session",
+    // Catch-up picker: the round's remaining leftovers, listed before the library.
+    leftoversHeading: "Left over this round",
   },
 
   receipt: {
@@ -451,7 +455,6 @@ export const en = {
     kg: "KG",
     // "2 of 5 days done": plan days done in the round
     daysDone: "days done",
-    next: "Next",
     done: "Done",
     min: "min",
     noPrs: "No new PRs",

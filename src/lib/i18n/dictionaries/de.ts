@@ -436,6 +436,10 @@ export const de: Dictionary = {
     coachHold: "Halten",
     coachPlateau: "Plateau",
     coachFirstTime: "Erstes Mal",
+    // Nachhol-Einheit: nimmt eine Übung ohne erfassten Satz aus der Liste.
+    dropExercise: "Aus dieser Einheit entfernen",
+    // Auswahl beim Nachholen: die übrigen liegen gebliebenen Übungen, vor der Bibliothek.
+    leftoversHeading: "In dieser Runde liegen geblieben",
   },
 
   receipt: {
@@ -454,7 +458,6 @@ export const de: Dictionary = {
     kg: "KG",
     // „2 von 5 Tagen erledigt": erledigte Plantage der Runde
     daysDone: "Tagen erledigt",
-    next: "Weiter",
     done: "Fertig",
     min: "Min",
     noPrs: "Keine neuen PRs",

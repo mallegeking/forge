@@ -803,7 +803,10 @@ export async function getProgressPhotos() {
 // --- Home "ledger" + week rail (Ember redesign) ---------------------------
 
 export type HomeLedger = {
+  /** Stored day name; not shown for a catch-up session (see isCatchUp). */
   dayName: string;
+  /** The session is a catch-up session, labelled from the dictionaries. */
+  isCatchUp: boolean;
   /** ISO weekday of the session (1 = Monday … 7 = Sunday). */
   weekday: number;
   performedAt: Date;
@@ -834,6 +837,7 @@ export async function getHomeLedger(): Promise<HomeLedger | null> {
       id: workoutSessions.id,
       performedAt: workoutSessions.performedAt,
       completedAt: workoutSessions.completedAt,
+      dayId: workoutSessions.dayId,
       dayName: programDays.name,
     })
     .from(workoutSessions)
@@ -928,6 +932,7 @@ export async function getHomeLedger(): Promise<HomeLedger | null> {
 
   return {
     dayName: session.dayName,
+    isCatchUp: session.dayId === CATCHUP_DAY_ID,
     // The weekday the session actually happened on, not the day's plan slot.
     weekday: isoWeekday(session.performedAt),
     performedAt: session.performedAt,

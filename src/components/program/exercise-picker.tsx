@@ -36,6 +36,7 @@ export function ExercisePicker({
   onDone,
   onPick,
   title,
+  leftovers = [],
 }: {
   dayId?: string;
   library: Exercise[];
@@ -45,6 +46,11 @@ export function ExercisePicker({
   onPick?: (exerciseId: string, meta: PickedExercise) => Promise<void> | void;
   /** Header label; defaults to "Add exercise". */
   title?: string;
+  /**
+   * Catch-up sessions: the round's remaining leftovers, listed first under
+   * their own heading and left out of the library list below.
+   */
+  leftovers?: Exercise[];
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -55,9 +61,11 @@ export function ExercisePicker({
   const [pending, startTransition] = useTransition();
 
   const q = query.trim().toLowerCase();
-  const options = library.filter(
-    (e) => !existingIds.has(e.id) && e.name.toLowerCase().includes(q)
-  );
+  const matches = (e: Exercise) =>
+    !existingIds.has(e.id) && e.name.toLowerCase().includes(q);
+  const leftoverOptions = leftovers.filter(matches);
+  const leftoverIds = new Set(leftovers.map((e) => e.id));
+  const options = library.filter((e) => !leftoverIds.has(e.id) && matches(e));
   // Common movements/machines you haven't added yet — picking one creates the
   // library exercise and adds it in a single tap, so the library only grows
   // with what's actually trained.
@@ -197,22 +205,38 @@ export function ExercisePicker({
             className="mb-2 h-9"
           />
           <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
+            {leftoverOptions.length > 0 && (
+              <>
+                <li className="px-1 pt-0.5 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+                  {t.session.leftoversHeading}
+                </li>
+                {leftoverOptions.map((e) => (
+                  <li key={e.id}>
+                    <LibraryOption
+                      exercise={e}
+                      disabled={pending}
+                      onClick={() => add(e)}
+                    />
+                  </li>
+                ))}
+                {/* The library follows, set apart by a rule. */}
+                {options.length > 0 && (
+                  <li aria-hidden className="mx-1 my-1 border-t border-border" />
+                )}
+              </>
+            )}
             {options.map((e) => (
               <li key={e.id}>
-                <button
-                  type="button"
+                <LibraryOption
+                  exercise={e}
                   disabled={pending}
                   onClick={() => add(e)}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
-                >
-                  <span className="truncate">{e.name}</span>
-                  <span className="ml-2 shrink-0 text-xs text-muted-foreground">
-                    {t.exerciseTypes[e.type]}
-                  </span>
-                </button>
+                />
               </li>
             ))}
-            {options.length === 0 && suggestions.length === 0 && (
+            {leftoverOptions.length === 0 &&
+              options.length === 0 &&
+              suggestions.length === 0 && (
               <li className="px-1 py-2 text-center text-xs text-muted-foreground">
                 {t.program.noMatching}
               </li>
@@ -260,5 +284,30 @@ export function ExercisePicker({
         </>
       )}
     </div>
+  );
+}
+
+function LibraryOption({
+  exercise,
+  disabled,
+  onClick,
+}: {
+  exercise: Exercise;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
+    >
+      <span className="truncate">{exercise.name}</span>
+      <span className="ml-2 shrink-0 text-xs text-muted-foreground">
+        {t.exerciseTypes[exercise.type]}
+      </span>
+    </button>
   );
 }

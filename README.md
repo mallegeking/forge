@@ -19,6 +19,9 @@ The whole app follows a single rule: reps first, then weight. Hit the top of the
 - **Workout tracker.** An editable multi-day program with per-set logging, a rest timer, and inline "ready to add weight" hints from a pure progression engine.
 - **Rounds, not weekdays.** Your plan's days run in a fixed order you can rearrange. Home shows what is next; a round is one pass through the plan, so a missed day just waits instead of being skipped.
 - **Rest days.** Pick the weekdays you rest; no new workout can be started on them, and a session already underway can still be finished.
+- **Musts and extras.** Each exercise on a day is a must or an extra, one tap in the program editor. Sessions mark the extras, and finishing only asks "are you sure?" when a must is unfinished.
+- **Muscle tags.** Each exercise has a primary muscle and any number of secondary ones, editable in the program editor. Picking from the built-in catalog copies its tags.
+- **Catch-up day.** A round can end with a catch-up session built from what you skipped: skipped musts first, then extras, favouring the muscles furthest behind their planned sets, each with its reason. Drop or add exercises as you go, skip it for a round, or switch it off and size it per plan.
 - **Smart progression.** Automatic deload rounds (every fourth round), plateau detection with break strategies, and reps-first to weight increment suggestions (compound +2.5 to 5 kg, isolation +1 to 2.5 kg).
 - **AI coach.** A streaming chat coach grounded in your actual logged training. It works with Anthropic, OpenRouter, Google Gemini, OpenAI, or any OpenAI-compatible gateway, set up in-app or through env. If no provider is configured, the coach just stays off.
 - **Proactive coach note.** A glanceable home-screen note that flags plateaus and lifts ready for more load. It costs no model call, since it reads the progression flags directly, until you tap through to chat.
@@ -93,6 +96,57 @@ Running the cutover again does nothing. If the database has already been used in
 
 If you skip step 4 the app still works: it starts at round 1 with nothing done, and the deload rhythm restarts from there.
 
+### Upgrading to the catch-up day
+
+This version adds musts and extras, muscle tags and the catch-up day. A fresh install needs nothing extra. On a database you already train with, the new version reads new columns, so they must exist before it serves a request.
+
+Do "Upgrading to rounds" first if you have not. Otherwise step 2 below also offers ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``: answer "No, abort" and do the rounds upgrade first.
+
+The commands work on the database the `db-tools` service points at (`data/local.db`), as in the rounds upgrade. Rebuild it first:
+
+```bash
+docker compose build db-tools
+```
+
+1. Back up the database. With Docker Compose, copy `data/local.db`.
+2. Apply the schema change, and check it before you confirm:
+
+   ```bash
+   docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
+   ```
+
+   It must offer exactly these seven statements, in any order, and nothing else:
+
+   ```
+   CREATE TABLE `catch_up_entries` (...)
+   CREATE UNIQUE INDEX `catch_up_entries_session_id_exercise_id_unique` ON `catch_up_entries` (`session_id`,`exercise_id`)
+   ALTER TABLE `exercises` ADD `primary_muscle` text
+   ALTER TABLE `exercises` ADD `secondary_muscles` text
+   ALTER TABLE `program_day_exercises` ADD `is_extra` integer
+   ALTER TABLE `programs` ADD `catch_up_enabled` integer
+   ALTER TABLE `programs` ADD `catch_up_size` integer
+   ```
+
+   If it offers anything else, in particular any `delete from`, answer "No, abort" and stop.
+3. Deploy the new version (`docker compose up -d --build`). From this moment catch-up is on for the round you are in: every exercise reads as a must and none has muscle tags yet, so anything you skipped on a day already done this round counts as a skipped must. The round rail gains a catch-up card, and a round whose days are all done but which had not moved on yet now shows catch-up as next. "Skip catch-up" on home moves on without it; switching catch-up off in the program editor removes it until you have done steps 4 to 7.
+4. Look at the drafted muscle tags for your own exercises. This writes nothing:
+
+   ```bash
+   docker compose run --rm db-tools npm run db:tags
+   ```
+
+   Its first line names the database it reads (`Database: /app/data/local.db` in Docker Compose); check that it is the one you mean. Then read the table. Exercises you renamed or created yourself show `no match`.
+5. If a drafted tag is wrong, either have it corrected in the tag data before step 6, or fix it in the app afterwards (the exercise panel in the program editor). The fill never overwrites a tag that is already set.
+6. Write the tags:
+
+   ```bash
+   docker compose run --rm db-tools npm run db:tags -- --apply
+   ```
+
+7. In the program editor, tag the `no match` exercises and mark your extras. Until you mark extras, every exercise you skip shows up as a skipped must; an exercise without tags counts for no muscle.
+
+Catch-up is on for every plan, with room for 6 exercises, until you change that in the program editor.
+
 ## Configuration
 
 All configuration lives in `.env.local`. See `.env.example` for the full annotated list.
@@ -119,6 +173,7 @@ The AI coach is optional. With no provider key it stays disabled, and you can al
 | `npm run db:generate` | Generate a SQL migration from the schema. |
 | `npm run db:seed` | Seed a starter program. |
 | `npm run db:cutover` | One-time upgrade of existing training history from weeks to rounds. |
+| `npm run db:tags` | Show the drafted muscle tags for your exercises; with `-- --apply`, fill in the ones not set yet. |
 
 ## Project layout
 

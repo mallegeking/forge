@@ -439,7 +439,9 @@ export default async function Home() {
                 : t.weekdaysShort[ledger.weekday]}
             </span>
             <span className="min-w-0 truncate font-semibold text-[11px] tracking-[0.12em] text-primary uppercase">
-              {shortDayName(ledger.dayName)}
+              {ledger.isCatchUp
+                ? t.common.catchUp
+                : shortDayName(ledger.dayName)}
             </span>
           </div>
           <div className="mt-2.5 grid grid-cols-3 gap-2.5">
