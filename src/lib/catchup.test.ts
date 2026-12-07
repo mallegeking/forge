@@ -320,6 +320,9 @@ describe("catchUpStatus", () => {
   it("open while days remain", () => {
     expect(catchUpStatus({ ...base, allDaysDone: false })).toBe("open");
   });
+  it("open, not empty, mid-round with nothing skipped yet", () => {
+    expect(catchUpStatus({ ...base, allDaysDone: false, suggestionCount: 0 })).toBe("open");
+  });
   it("empty without suggestions", () => {
     expect(catchUpStatus({ ...base, suggestionCount: 0 })).toBe("empty");
   });
