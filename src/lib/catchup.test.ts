@@ -184,7 +184,20 @@ describe("suggestCatchUp", () => {
     expect(picks.map((p) => p.reason)).toEqual([
       { muscle: "chest", done: 4, planned: 10 },
       { muscle: "biceps", done: 5, planned: 10 },
-      { muscle: "chest", done: 7, planned: 10 },
+      { muscle: "chest", done: 4, planned: 10 },
+    ]);
+  });
+
+  it("reports the work actually done: picks sharing a primary muscle show the same done", () => {
+    const fly = listing({ dayId: "d", exerciseId: "fly", orderIndex: 0, targetSets: 3 });
+    const crossover = listing({ dayId: "d", exerciseId: "crossover", orderIndex: 1, targetSets: 3 });
+    const exercises = new Map([["fly", info("chest")], ["crossover", info("chest", ["front_delts"])]]);
+    const tally = tallyOf({ chest: { done: 6, planned: 13 }, front_delts: { done: 2, planned: 8 } });
+    const picks = suggestCatchUp({ leftovers: [fly, crossover], tally, exercises, size: 6 });
+    expect(picks.map((p) => p.exerciseId)).toEqual(["fly", "crossover"]);
+    expect(picks.map((p) => p.reason)).toEqual([
+      { muscle: "chest", done: 6, planned: 13 },
+      { muscle: "chest", done: 6, planned: 13 },
     ]);
   });
 
@@ -210,7 +223,8 @@ describe("suggestCatchUp", () => {
     });
     const picks = suggestCatchUp({ leftovers: [bench, pushdown, curl], tally, exercises, size: 6 });
     expect(picks.map((p) => p.exerciseId)).toEqual(["bench", "curl", "pushdown"]);
-    expect(picks[2].reason).toEqual({ muscle: "triceps", done: 4.5, planned: 10 });
+    // The reason shows triceps' true done work, not the bench's suggested sets.
+    expect(picks[2].reason).toEqual({ muscle: "triceps", done: 3, planned: 10 });
   });
 
   it("stops at size", () => {
@@ -220,6 +234,15 @@ describe("suggestCatchUp", () => {
     const tally = tallyOf({ chest: { done: 0, planned: 20 } });
     const picks = suggestCatchUp({ leftovers: left, tally, exercises, size: 2 });
     expect(picks.map((p) => p.exerciseId)).toEqual(["a", "b"]);
+  });
+
+  it("shares the size cap across musts and extras", () => {
+    const must = listing({ dayId: "d", exerciseId: "fly", orderIndex: 0 });
+    const extra = listing({ dayId: "d", exerciseId: "curl", orderIndex: 1, isExtra: true });
+    const exercises = new Map([["fly", info("chest")], ["curl", info("biceps")]]);
+    const tally = tallyOf({ chest: { done: 9, planned: 10 }, biceps: { done: 0, planned: 10 } });
+    const picks = suggestCatchUp({ leftovers: [must, extra], tally, exercises, size: 1 });
+    expect(picks.map((p) => p.exerciseId)).toEqual(["fly"]);
   });
 
   it("leaves out an extra whose muscle has reached its plan", () => {

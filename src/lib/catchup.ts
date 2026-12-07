@@ -112,7 +112,10 @@ export function muscleTally(input: {
 
 export type CatchUpPick = PlanListing & {
   isMust: boolean;
-  /** The primary muscle as it stood when picked; null for untagged. */
+  /**
+   * The primary muscle's done and planned sets in the tally passed in (work
+   * actually done, not counting earlier picks); null for untagged.
+   */
   reason: { muscle: Muscle; done: number; planned: number } | null;
 };
 
@@ -122,9 +125,11 @@ export type CatchUpPick = PlanListing & {
  * in `tally`. Within each group, repeatedly takes the candidate whose primary
  * muscle has the lowest done-to-planned ratio in a running copy of the tally
  * (ties and untagged candidates in plan order, untagged after tagged), then
- * credits the pick's target sets before the next choice. An exercise is
- * picked at most once. Returned compounds first, then isolations, each in
- * pick order. `tally` is not changed.
+ * credits the pick's target sets before the next choice. The running copy is
+ * for ranking only: a pick's reason shows its primary muscle as it stands in
+ * `tally`, the sets actually done. An exercise is picked at most once.
+ * Returned compounds first, then isolations, each in pick order. `tally` is
+ * not changed.
  */
 export function suggestCatchUp(input: {
   leftovers: PlanListing[];
@@ -162,7 +167,7 @@ export function suggestCatchUp(input: {
         if (rank(infoOf(l), running) < rank(infoOf(best), running)) best = l;
       }
       const info = infoOf(best);
-      const t = info.primaryMuscle ? running.get(info.primaryMuscle) : undefined;
+      const t = info.primaryMuscle ? tally.get(info.primaryMuscle) : undefined;
       picks.push({
         ...best,
         isMust: !best.isExtra,

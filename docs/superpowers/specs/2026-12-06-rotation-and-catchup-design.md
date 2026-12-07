@@ -264,6 +264,11 @@ sets.
   for each session in the round in which at least one set of it was logged.
   This handles exercises that sit on two days. What remains unpaid is a
   leftover.
+  *Amended 2026-12-07:* sets logged in a catch-up session do not pay
+  leftovers and do not feed the muscle tally. Catch-up settles when its
+  session is completed, and the list frozen into the session must not shift
+  while sets are logged in it; counting its own sets would empty the
+  suggestion and complete the round underneath the open session.
 - A leftover keeps the sets and rep range of the day it was skipped on.
 
 **The suggestion.** Chosen by a pure function, in this order:
@@ -279,6 +284,9 @@ sets.
 4. Order the result compounds first, then isolations.
 
 Each pick shows its reason ("chest: 6 of 13 planned sets").
+*Amended 2026-12-07:* the reason shows the sets actually done this round.
+Counting a pick as done (step 2) is for choosing the next pick only; it does
+not change the numbers a later pick of the same muscle reports.
 
 **The session.** Starting catch-up freezes the suggestion into the session,
 so the list does not shift while sets are logged. In the session the
