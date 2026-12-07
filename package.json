@@ -11,6 +11,7 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/db/seed.ts",
     "db:cutover": "tsx src/db/cutover-rotation.ts",
+    "db:tags": "tsx src/db/tag-muscles.ts",
     "test": "vitest run"
   },
   "dependencies": {

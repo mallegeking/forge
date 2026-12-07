@@ -470,6 +470,25 @@ export const en = {
     currentE1rm: "Current estimate",
     noData: "No sessions logged yet.",
   },
+
+  muscles: {
+    chest: "Chest",
+    lats: "Lats",
+    upper_back: "Upper back",
+    front_delts: "Front delts",
+    side_delts: "Side delts",
+    rear_delts: "Rear delts",
+    biceps: "Biceps",
+    triceps: "Triceps",
+    forearms: "Forearms",
+    quads: "Quads",
+    hamstrings: "Hamstrings",
+    glutes: "Glutes",
+    adductors: "Adductors",
+    calves: "Calves",
+    abs: "Abs",
+    lower_back: "Lower back",
+  },
 };
 
 export type Dictionary = typeof en;

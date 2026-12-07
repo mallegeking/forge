@@ -473,4 +473,23 @@ export const de: Dictionary = {
     currentE1rm: "Aktuelle Schätzung",
     noData: "Noch keine Einheiten erfasst.",
   },
+
+  muscles: {
+    chest: "Brust",
+    lats: "Latissimus",
+    upper_back: "Oberer Rücken",
+    front_delts: "Vordere Schulter",
+    side_delts: "Seitliche Schulter",
+    rear_delts: "Hintere Schulter",
+    biceps: "Bizeps",
+    triceps: "Trizeps",
+    forearms: "Unterarme",
+    quads: "Quadrizeps",
+    hamstrings: "Beinbeuger",
+    glutes: "Gesäß",
+    adductors: "Adduktoren",
+    calves: "Waden",
+    abs: "Bauch",
+    lower_back: "Unterer Rücken",
+  },
 };
