@@ -8,6 +8,7 @@ import {
   setLogs,
   sessionExerciseNotes,
   sessionTips,
+  catchUpEntries,
   bodyweightLogs,
   progressPhotos,
   type ExerciseType,
@@ -19,7 +20,9 @@ import { getSetting, setSetting } from "@/lib/settings-store";
 import {
   ROUND_KEYS,
   ensureRoundCurrent,
+  getRoundLeftovers,
   getStoredRound,
+  getStoredRoundProgress,
   isRestDayAt,
 } from "@/lib/round";
 import { formatRestWeekdays, mayStartSession } from "@/lib/rotation";
@@ -27,7 +30,12 @@ import {
   FREESTYLE_DAY_ID,
   FREESTYLE_PROGRAM_ID,
   FREESTYLE_PROGRAM_NAME,
+  FREESTYLE_RX,
 } from "@/lib/freestyle";
+import { CATCHUP_DAY_ID, catchUpSizeOf } from "@/lib/catchup";
+import { formatSecondaryMuscles, parseMuscle, parseSecondaryMuscles, type Muscle } from "@/lib/muscles";
+import { muscleTagsFor } from "@/lib/exercise-catalog";
+import type { RoundProgressView } from "@/lib/queries";
 
 // --- Settings (key/value app state) ---
 
@@ -91,10 +99,10 @@ export async function startOrResumeSession(
 }
 
 /**
- * Create (once) the reserved program + day that freestyle sessions hang off.
- * Idempotent: fixed ids mean this inserts on first use and no-ops afterwards.
+ * Create (once) the reserved program that freestyle and catch-up days hang
+ * off. Idempotent: the fixed id means this inserts on first use only.
  */
-async function ensureFreestyleDay(): Promise<void> {
+async function ensureReservedProgram(): Promise<void> {
   const [program] = await db
     .select({ id: programs.id })
     .from(programs)
@@ -108,6 +116,14 @@ async function ensureFreestyleDay(): Promise<void> {
       isActive: false,
     });
   }
+}
+
+/**
+ * Create (once) the reserved program + day that freestyle sessions hang off.
+ * Idempotent: fixed ids mean this inserts on first use and no-ops afterwards.
+ */
+async function ensureFreestyleDay(): Promise<void> {
+  await ensureReservedProgram();
 
   const [day] = await db
     .select({ id: programDays.id })
@@ -181,6 +197,198 @@ export async function startFreestyleSession(): Promise<string | null> {
 }
 
 /**
+ * Create (once) the reserved day catch-up sessions are stamped with. Like the
+ * freestyle day it lives under the reserved program and carries no
+ * prescriptions: a catch-up session's exercises are its frozen entries.
+ */
+async function ensureCatchUpDay(): Promise<void> {
+  await ensureReservedProgram();
+  const [day] = await db
+    .select({ id: programDays.id })
+    .from(programDays)
+    .where(eq(programDays.id, CATCHUP_DAY_ID));
+  if (!day) {
+    await db.insert(programDays).values({
+      id: CATCHUP_DAY_ID,
+      programId: FREESTYLE_PROGRAM_ID,
+      // Never shown: the UI labels catch-up from the dictionaries.
+      name: "Catch-up",
+      dayOfWeek: 0,
+      orderIndex: 1,
+    });
+  }
+}
+
+/**
+ * Start (or resume) the round's catch-up session. An unfinished one started
+ * today is resumed. Otherwise a new one is refused (null) on a rest weekday,
+ * and unless catch-up is open or next with something to suggest. The new
+ * session belongs to the active plan and the current round (moved on first
+ * if complete), and freezes the suggestion into its entries, so the list does
+ * not shift while sets are logged.
+ */
+export async function startCatchUpSession(): Promise<string | null> {
+  const now = new Date();
+  const [startOfToday, startOfTomorrow] = todayBounds(now);
+  const [existing] = await db
+    .select({ id: workoutSessions.id })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.dayId, CATCHUP_DAY_ID),
+        isNull(workoutSessions.completedAt),
+        gte(workoutSessions.performedAt, startOfToday),
+        lt(workoutSessions.performedAt, startOfTomorrow)
+      )
+    )
+    .orderBy(desc(workoutSessions.performedAt));
+  if (existing) return existing.id;
+  if (!mayStartSession(await isRestDayAt(now), false)) return null;
+
+  const round = await ensureRoundCurrent(now);
+  const { status, picks } = round.catchUp;
+  if (!(status === "next" || status === "open") || picks.length === 0) {
+    return null;
+  }
+  const programId = round.days[0]?.programId;
+  if (!programId) return null;
+
+  await ensureCatchUpDay();
+  const weekNumber = await currentTrainingWeek(now);
+
+  const id = nanoid();
+  await db.transaction(async (tx) => {
+    await tx.insert(workoutSessions).values({
+      id,
+      programId,
+      dayId: CATCHUP_DAY_ID,
+      performedAt: now,
+      weekNumber,
+      roundNumber: round.round,
+      isDeload: false,
+    });
+    await tx.insert(catchUpEntries).values(
+      picks.map((p, i) => ({
+        id: nanoid(),
+        sessionId: id,
+        exerciseId: p.exerciseId,
+        orderIndex: i,
+        targetSets: p.targetSets,
+        repMin: p.repMin,
+        repMax: p.repMax,
+        isMust: p.isMust,
+        reasonMuscle: p.reason?.muscle ?? null,
+        reasonDone: p.reason?.done ?? null,
+        reasonPlanned: p.reason?.planned ?? null,
+      }))
+    );
+  });
+  return id;
+}
+
+/**
+ * Skip the round's catch-up, recorded against the round. Only while catch-up
+ * is next (every plan day done); otherwise a no-op, so a stale page cannot
+ * skip a catch-up that is not due.
+ */
+export async function skipCatchUp(): Promise<void> {
+  const state = await ensureRoundCurrent();
+  if (state.catchUp.status !== "next") return;
+  await setSetting(ROUND_KEYS.catchUpSkipped, String(state.round));
+}
+
+/**
+ * Add an exercise to a catch-up session's list, at the end. It takes the
+ * sets and rep range of its current leftover (the first in plan order) when
+ * it has one, else the freestyle default as an extra. No-op for any other
+ * session, or when the exercise is already listed.
+ */
+export async function addCatchUpEntry(
+  sessionId: string,
+  exerciseId: string
+): Promise<void> {
+  if (!(await isCatchUpSession(sessionId))) return;
+  const [existing] = await db
+    .select({ id: catchUpEntries.id })
+    .from(catchUpEntries)
+    .where(
+      and(
+        eq(catchUpEntries.sessionId, sessionId),
+        eq(catchUpEntries.exerciseId, exerciseId)
+      )
+    );
+  if (existing) return;
+
+  const leftover = (await getRoundLeftovers()).find(
+    (l) => l.exerciseId === exerciseId
+  );
+  const rx = leftover
+    ? {
+        targetSets: leftover.targetSets,
+        repMin: leftover.repMin,
+        repMax: leftover.repMax,
+        isMust: !leftover.isExtra,
+      }
+    : { ...FREESTYLE_RX, isMust: false };
+  // After the last entry rather than at the count: a dropped entry leaves a gap.
+  const [{ last }] = await db
+    .select({ last: max(catchUpEntries.orderIndex) })
+    .from(catchUpEntries)
+    .where(eq(catchUpEntries.sessionId, sessionId));
+  await db.insert(catchUpEntries).values({
+    id: nanoid(),
+    sessionId,
+    exerciseId,
+    orderIndex: last === null ? 0 : last + 1,
+    ...rx,
+    reasonMuscle: null,
+    reasonDone: null,
+    reasonPlanned: null,
+  });
+}
+
+/**
+ * Drop an exercise from a catch-up session's list. Refused (no-op) once a set
+ * of it is logged in the session, so logged work never loses its entry.
+ */
+export async function removeCatchUpEntry(
+  sessionId: string,
+  exerciseId: string
+): Promise<void> {
+  const [{ c }] = await db
+    .select({ c: count() })
+    .from(setLogs)
+    .where(
+      and(eq(setLogs.sessionId, sessionId), eq(setLogs.exerciseId, exerciseId))
+    );
+  if (Number(c) > 0) return;
+  await db
+    .delete(catchUpEntries)
+    .where(
+      and(
+        eq(catchUpEntries.sessionId, sessionId),
+        eq(catchUpEntries.exerciseId, exerciseId)
+      )
+    );
+}
+
+async function isCatchUpSession(sessionId: string): Promise<boolean> {
+  const [session] = await db
+    .select({ dayId: workoutSessions.dayId })
+    .from(workoutSessions)
+    .where(eq(workoutSessions.id, sessionId));
+  return session?.dayId === CATCHUP_DAY_ID;
+}
+
+/** Local midnight of `now`'s day and of the next. */
+function todayBounds(now: Date): [Date, Date] {
+  return [
+    new Date(now.getFullYear(), now.getMonth(), now.getDate()),
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1),
+  ];
+}
+
+/**
  * Training week for a session created now, seeding the training start date the
  * very first time (that's when week counting begins).
  */
@@ -223,11 +431,25 @@ export async function postponeDeload() {
   await setSetting(ROUND_KEYS.postponed, String(round));
 }
 
-export async function completeSession(sessionId: string) {
+/**
+ * Finish a session. Returns the stored round's progress as it reads now,
+ * with the next day's name resolved, for the finish receipt.
+ */
+export async function completeSession(
+  sessionId: string
+): Promise<RoundProgressView> {
   await db
     .update(workoutSessions)
     .set({ completedAt: new Date() })
     .where(eq(workoutSessions.id, sessionId));
+
+  const { done, total, next } = await getStoredRoundProgress();
+  if (next?.kind !== "day") return { done, total, next };
+  const [day] = await db
+    .select({ name: programDays.name })
+    .from(programDays)
+    .where(eq(programDays.id, next.id));
+  return { done, total, next: day ? { kind: "day", name: day.name } : null };
 }
 
 /** Reopen a finished session (clears completedAt) so it resumes as in-progress. */
@@ -385,7 +607,12 @@ export type PrescriptionInput = {
   repMax: number;
 };
 
+// Prescription and exercise edits can create a leftover or change the
+// catch-up suggestion, which would make a complete round read as open again:
+// each one persists the move to the next round first (no rewind).
+
 export async function addExerciseToDay(input: PrescriptionInput) {
+  await ensureRoundCurrent();
   const [{ c }] = await db
     .select({ c: count() })
     .from(programDayExercises)
@@ -407,6 +634,7 @@ export async function updatePrescription(
   id: string,
   values: { targetSets: number; repMin: number; repMax: number }
 ) {
+  await ensureRoundCurrent();
   await db
     .update(programDayExercises)
     .set(values)
@@ -423,9 +651,22 @@ export async function removePrescription(id: string) {
  * setLogs are keyed by exerciseId, not by prescription.
  */
 export async function swapPrescriptionExercise(id: string, exerciseId: string) {
+  await ensureRoundCurrent();
   await db
     .update(programDayExercises)
     .set({ exerciseId })
+    .where(eq(programDayExercises.id, id));
+}
+
+/** Mark a prescription as an extra (skippable without owing it) or a must. */
+export async function setPrescriptionExtra(
+  id: string,
+  isExtra: boolean
+): Promise<void> {
+  await ensureRoundCurrent();
+  await db
+    .update(programDayExercises)
+    .set({ isExtra })
     .where(eq(programDayExercises.id, id));
 }
 
@@ -537,13 +778,20 @@ export async function createExercise(input: {
   injuryNote?: string | null;
 }) {
   const id = nanoid();
+  const name = input.name.trim();
+  // Tagged from the catalog by name; no match leaves the exercise untagged.
+  const tags = muscleTagsFor(name);
   await db.insert(exercises).values({
     id,
-    name: input.name.trim(),
+    name,
     type: input.type,
     defaultRestSeconds: input.defaultRestSeconds,
     isBodyweightPlus: input.isBodyweightPlus ?? false,
     injuryNote: input.injuryNote?.trim() || null,
+    primaryMuscle: tags?.primary ?? null,
+    secondaryMuscles: tags
+      ? formatSecondaryMuscles(tags.secondary, tags.primary)
+      : null,
   });
   return id;
 }
@@ -556,8 +804,12 @@ export async function updateExercise(
     defaultRestSeconds?: number;
     isBodyweightPlus?: boolean;
     injuryNote?: string | null;
+    primaryMuscle?: Muscle | null;
+    secondaryMuscles?: Muscle[];
   }
 ) {
+  // Muscle tags change the catch-up suggestion (no rewind, see above).
+  await ensureRoundCurrent();
   const patch: Partial<typeof exercises.$inferInsert> = { updatedAt: new Date() };
   if (values.name !== undefined) patch.name = values.name.trim();
   if (values.type !== undefined) patch.type = values.type;
@@ -567,10 +819,45 @@ export async function updateExercise(
     patch.isBodyweightPlus = values.isBodyweightPlus;
   if (values.injuryNote !== undefined)
     patch.injuryNote = values.injuryNote?.trim() || null;
+  if (values.primaryMuscle !== undefined || values.secondaryMuscles !== undefined) {
+    // Secondaries never repeat the primary, so both are written together,
+    // the one not given taken from the stored row.
+    const [stored] = await db
+      .select({
+        primaryMuscle: exercises.primaryMuscle,
+        secondaryMuscles: exercises.secondaryMuscles,
+      })
+      .from(exercises)
+      .where(eq(exercises.id, id));
+    const primary =
+      values.primaryMuscle !== undefined
+        ? values.primaryMuscle
+        : parseMuscle(stored?.primaryMuscle ?? null);
+    const secondary =
+      values.secondaryMuscles ?? parseSecondaryMuscles(stored?.secondaryMuscles ?? null);
+    patch.primaryMuscle = primary;
+    patch.secondaryMuscles = formatSecondaryMuscles(secondary, primary);
+  }
   await db.update(exercises).set(patch).where(eq(exercises.id, id));
 }
 
 // --- Program editor: programs ---
+
+/**
+ * A plan's catch-up switch and size (clamped through catchUpSizeOf). Turning
+ * catch-up on, or a larger size, would make a complete round read as open
+ * again: persist the move to the next round first.
+ */
+export async function setCatchUpSettings(
+  programId: string,
+  input: { enabled?: boolean; size?: number }
+): Promise<void> {
+  await ensureRoundCurrent();
+  const patch: Partial<typeof programs.$inferInsert> = { updatedAt: new Date() };
+  if (input.enabled !== undefined) patch.catchUpEnabled = input.enabled;
+  if (input.size !== undefined) patch.catchUpSize = catchUpSizeOf(input.size);
+  await db.update(programs).set(patch).where(eq(programs.id, programId));
+}
 
 /** Create a new (inactive) program — activate it separately with setActiveProgram. */
 export async function createProgram(name: string) {
@@ -612,6 +899,8 @@ export async function duplicateProgram(id: string, name?: string) {
     id: newProgramId,
     name: name?.trim() || `${source.name} (copy)`,
     isActive: false,
+    catchUpEnabled: source.catchUpEnabled,
+    catchUpSize: source.catchUpSize,
   });
 
   if (days.length === 0) return newProgramId;
@@ -646,6 +935,7 @@ export async function duplicateProgram(id: string, name?: string) {
         targetSets: p.targetSets,
         repMin: p.repMin,
         repMax: p.repMax,
+        isExtra: p.isExtra,
       }))
     );
   }

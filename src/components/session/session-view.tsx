@@ -78,11 +78,13 @@ const PLACEHOLDER_EXERCISE: SessionExerciseView = {
   isBodyweightPlus: false,
   orderIndex: 0,
   ...FREESTYLE_RX,
+  isExtra: false,
   loggedSets: [],
   note: null,
   lastSession: null,
   readiness: "building",
   tip: null,
+  catchUpReason: null,
 };
 
 type Highlight = {
@@ -472,11 +474,13 @@ export function SessionView({
           isBodyweightPlus: meta.isBodyweightPlus,
           orderIndex: exercises.length,
           ...FREESTYLE_RX,
+          isExtra: false,
           loggedSets: [],
           note: null,
           lastSession: null,
           readiness: "building",
           tip: null,
+          catchUpReason: null,
         },
       ]);
       moveTo(exercises.length);

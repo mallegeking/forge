@@ -8,6 +8,7 @@ import {
   setLogs,
   sessionExerciseNotes,
   sessionTips,
+  catchUpEntries,
   bodyweightLogs,
   progressPhotos,
   type ExerciseType,
@@ -43,6 +44,8 @@ import {
 
 import { displayRoundOf, isoWeekday } from "@/lib/rotation";
 import { getRoundState, parseIntSetting, ROUND_KEYS } from "@/lib/round";
+import { CATCHUP_DAY_ID } from "@/lib/catchup";
+import { parseMuscle, type Muscle } from "@/lib/muscles";
 
 export async function getActiveProgram() {
   const [program] = await db
@@ -87,10 +90,12 @@ export type DayExercise = {
   targetSets: number;
   repMin: number;
   repMax: number;
+  /** Can be skipped without owing it; a must otherwise. */
+  isExtra: boolean;
 };
 
 export async function getDayExercises(dayId: string): Promise<DayExercise[]> {
-  return db
+  const rows = await db
     .select({
       prescriptionId: programDayExercises.id,
       exerciseId: exercises.id,
@@ -103,11 +108,57 @@ export async function getDayExercises(dayId: string): Promise<DayExercise[]> {
       targetSets: programDayExercises.targetSets,
       repMin: programDayExercises.repMin,
       repMax: programDayExercises.repMax,
+      isExtra: programDayExercises.isExtra,
     })
     .from(programDayExercises)
     .innerJoin(exercises, eq(programDayExercises.exerciseId, exercises.id))
     .where(eq(programDayExercises.dayId, dayId))
     .orderBy(asc(programDayExercises.orderIndex));
+  return rows.map((r) => ({ ...r, isExtra: r.isExtra === true }));
+}
+
+/**
+ * A catch-up session's frozen exercise list, in order, with each entry's
+ * prescription and why it was picked.
+ */
+async function getCatchUpExercises(
+  sessionId: string
+): Promise<(DayExercise & { catchUpReason: CatchUpReason | null })[]> {
+  const rows = await db
+    .select({
+      entryId: catchUpEntries.id,
+      exerciseId: exercises.id,
+      name: exercises.name,
+      type: exercises.type,
+      injuryNote: exercises.injuryNote,
+      defaultRestSeconds: exercises.defaultRestSeconds,
+      isBodyweightPlus: exercises.isBodyweightPlus,
+      orderIndex: catchUpEntries.orderIndex,
+      targetSets: catchUpEntries.targetSets,
+      repMin: catchUpEntries.repMin,
+      repMax: catchUpEntries.repMax,
+      isMust: catchUpEntries.isMust,
+      reasonMuscle: catchUpEntries.reasonMuscle,
+      reasonDone: catchUpEntries.reasonDone,
+      reasonPlanned: catchUpEntries.reasonPlanned,
+    })
+    .from(catchUpEntries)
+    .innerJoin(exercises, eq(catchUpEntries.exerciseId, exercises.id))
+    .where(eq(catchUpEntries.sessionId, sessionId))
+    .orderBy(asc(catchUpEntries.orderIndex));
+  return rows.map(
+    ({ entryId, isMust, reasonMuscle, reasonDone, reasonPlanned, ...rest }) => {
+      const muscle = parseMuscle(reasonMuscle);
+      return {
+        ...rest,
+        prescriptionId: `catchup:${entryId}`,
+        isExtra: !isMust,
+        catchUpReason: muscle
+          ? { muscle, done: reasonDone ?? 0, planned: reasonPlanned ?? 0 }
+          : null,
+      };
+    }
+  );
 }
 
 export type LoggedSetRow = {
@@ -187,6 +238,9 @@ export async function getRecentPriorSessionsForExercise(
   return sessions;
 }
 
+/** Why a catch-up entry was picked: its muscle's done / planned credit then. */
+type CatchUpReason = { muscle: Muscle; done: number; planned: number };
+
 export type SessionExerciseView = DayExercise & {
   loggedSets: LoggedSetRow[];
   note: string | null;
@@ -195,6 +249,8 @@ export type SessionExerciseView = DayExercise & {
   readiness: Readiness;
   /** Pre-generated AI tip for this exercise, if already stored. */
   tip: string | null;
+  /** Catch-up sessions only: why the entry was picked; null otherwise. */
+  catchUpReason: CatchUpReason | null;
 };
 
 export type SessionView = {
@@ -211,6 +267,8 @@ export type SessionView = {
     isDeload: boolean;
     /** Off-plan session: exercises are chosen as you go, none prescribed. */
     isFreestyle: boolean;
+    /** The round's catch-up session: its exercises are its frozen entries. */
+    isCatchUp: boolean;
   };
   dayName: string;
   programName: string;
@@ -236,9 +294,14 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
     .where(eq(workoutSessions.id, sessionId));
 
   if (!session) return null;
+  const isCatchUp = session.dayId === CATCHUP_DAY_ID;
 
   const [prescriptions, logs, notes, tips, baseRaw] = await Promise.all([
-    getDayExercises(session.dayId),
+    isCatchUp
+      ? getCatchUpExercises(sessionId)
+      : getDayExercises(session.dayId).then((rows) =>
+          rows.map((rx) => ({ ...rx, catchUpReason: null }))
+        ),
     db
       .select()
       .from(setLogs)
@@ -263,7 +326,7 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
   const extraIds = [...new Set(logs.map((l) => l.exerciseId))].filter(
     (id) => !prescribed.has(id)
   );
-  const extras: DayExercise[] = [];
+  const extras: (DayExercise & { catchUpReason: null })[] = [];
   if (extraIds.length > 0) {
     const rows = await db
       .select()
@@ -287,6 +350,8 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
           isBodyweightPlus: e.isBodyweightPlus,
           orderIndex: prescriptions.length + (firstLoggedAt.get(e.id) ?? 0),
           ...FREESTYLE_RX,
+          isExtra: false,
+          catchUpReason: null,
         }))
         .sort((a, b) => a.orderIndex - b.orderIndex)
     );
@@ -345,12 +410,23 @@ export async function getSessionView(sessionId: string): Promise<SessionView | n
       ),
       isDeload: session.isDeload,
       isFreestyle: isFreestyleProgram(session.programId),
+      isCatchUp,
     },
     dayName: session.dayName,
     programName: session.programName,
     exercises: exerciseViews,
   };
 }
+
+/**
+ * Round progress as the session receipt shows it: days done (catch-up
+ * counting as one more step while it is part of the round) and what is next.
+ */
+export type RoundProgressView = {
+  done: number;
+  total: number;
+  next: { kind: "day"; name: string } | { kind: "catchUp" } | null;
+};
 
 /** A stored pre-generated tip for one exercise of a session, if any. */
 export async function getSessionTip(
