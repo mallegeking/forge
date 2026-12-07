@@ -15,6 +15,11 @@ export function shortDayName(name: string): string {
   return short.length > 0 ? short : name;
 }
 
+/** At most one decimal, without a trailing ".0" (2 → "2", 10.5 → "10.5"). */
+export function formatOneDecimal(n: number): string {
+  return parseFloat(n.toFixed(1)).toString();
+}
+
 /** "60 × 10" style set label. */
 export function formatSet(weightKg: number, reps: number): string {
   return `${formatWeight(weightKg)} × ${reps}`;

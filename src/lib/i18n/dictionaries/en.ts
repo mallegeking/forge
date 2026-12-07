@@ -32,6 +32,12 @@ export const en = {
     aiUnreachable: "Couldn't reach the model. Check your connection and retry.",
     /** Tag on an extra (skippable) exercise wherever a day's list is shown. */
     extraTag: "extra",
+    /**
+     * The catch-up day's name wherever a session or day is shown (home,
+     * session header, receipt, history); the reserved day's stored name is
+     * never displayed.
+     */
+    catchUp: "Catch-up",
   },
 
   weekdays: [
@@ -139,6 +145,21 @@ export const en = {
     newRound: "Start a new round",
     newRoundConfirm:
       "Start a new round? Days not done in this round are dropped.",
+    // Next-up sub-line of a plan day with extras: "7 musts · 4 extras"
+    mustCount: "must",
+    mustsCount: "musts",
+    extraCount: "extra",
+    extrasCount: "extras",
+    // Catch-up next: "6 exercises from this round's skipped work"
+    catchUpPicksSuffix: "from this round's skipped work",
+    // Why a pick is in: "Chest: 6 of 13 planned sets"
+    catchUpReasonOf: "of",
+    catchUpReasonSuffix: "planned sets",
+    // Rail card while plan days remain and nothing is left over yet.
+    catchUpNothingYet: "nothing to catch up yet",
+    skipCatchUp: "Skip catch-up",
+    skipCatchUpConfirm:
+      "Skip catch-up for this round? The skipped work is dropped and the next round starts.",
   },
 
   settings: {

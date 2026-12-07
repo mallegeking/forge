@@ -8,19 +8,27 @@ import {
   getBodyweightEntries,
 } from "@/lib/queries";
 import { getRoundState } from "@/lib/round";
+import { roundProgress } from "@/lib/catchup";
 import { buildCoachNote } from "@/lib/coach";
 import { weeklyAverages } from "@/lib/bodyweight";
 import { getNutritionConfig } from "@/lib/nutrition-config";
-import { formatWeight, joinWords, shortDayName } from "@/lib/format";
+import {
+  formatOneDecimal,
+  formatWeight,
+  joinWords,
+  shortDayName,
+} from "@/lib/format";
 import { getDict } from "@/lib/i18n/server";
 import {
   startSessionAction,
   startFreestyleSessionAction,
+  startCatchUpSessionAction,
   logoutAction,
   postponeDeloadAction,
 } from "@/app/actions";
-import { RoundDayCard } from "@/components/home/round-day-card";
+import { CatchUpCard, RoundDayCard } from "@/components/home/round-day-card";
 import { NewRoundButton } from "@/components/home/new-round-button";
+import { SkipCatchUpButton } from "@/components/home/skip-catch-up-button";
 import {
   Flame,
   SlidersHorizontal,
@@ -77,14 +85,26 @@ export default async function Home() {
       getNutritionConfig(),
     ]);
 
-  const { days, nextDay } = state;
+  const { days, nextDay, catchUp } = state;
+  // Catch-up is one more step of the round while it is open, next or done.
+  const progress = roundProgress({
+    days,
+    doneDayIds: state.doneDayIds,
+    complete: false, // the state already describes the round after any advance
+    catchUp: catchUp.status,
+  });
+  const catchUpIsNext = progress.next?.kind === "catchUp";
+  const showCatchUpCard =
+    catchUp.status === "open" ||
+    catchUp.status === "next" ||
+    catchUp.status === "done";
 
   // Proactive, no-AI coach note — scoped to the NEXT-UP day: it only surfaces
   // lifts you're about to train (no "bench is ready" on leg day), and shows
-  // nothing without a next day or when it holds nothing actionable.
-  const nextNames = new Set(
-    nextDay ? (await getDayExercises(nextDay.id)).map((e) => e.name) : []
-  );
+  // nothing without a next day (so none when catch-up is next) or when it
+  // holds nothing actionable.
+  const nextDayExercises = nextDay ? await getDayExercises(nextDay.id) : [];
+  const nextNames = new Set(nextDayExercises.map((e) => e.name));
   const note = snapshot && nextDay ? buildCoachNote(snapshot) : null;
   const noteItems = note
     ? [
@@ -122,13 +142,24 @@ export default async function Home() {
             daysAgo,
             daysAgo === 1 ? t.home.lastTrainedDay : t.home.lastTrainedDays
           );
-  const nextName = nextDay ? shortDayName(nextDay.name) : null;
+  // The next-up step: a plan day, or catch-up once every day is done.
+  const nextName = catchUpIsNext
+    ? t.common.catchUp
+    : nextDay
+      ? shortDayName(nextDay.name)
+      : null;
   // Already trained today (and not a rest day): the heading names that day,
-  // and the next day is only named below the "Forged today" box.
+  // and the next step is only named below the "Forged today" box.
   const forgedName =
     !state.isRestDay && state.trainedTodayDayName
-      ? shortDayName(state.trainedTodayDayName)
+      ? state.trainedTodayIsCatchUp
+        ? t.common.catchUp
+        : shortDayName(state.trainedTodayDayName)
       : null;
+  // The catch-up block (picks, start, skip): only when it is next and can be
+  // started now; the rest and "Forged today" states just name it.
+  const showCatchUpBlock =
+    catchUpIsNext && !state.isRestDay && !state.trainedToday;
 
   // Bodyweight mini: latest weekly average, this-week delta, and a sparkline.
   const bwPoints = weeklyAverages(
@@ -193,8 +224,8 @@ export default async function Home() {
       </header>
 
       {/* Next-up block. States, in order: rest weekday (no starting at all),
-          already trained today (done box, names what is next), next day to
-          start, no plan days (only Freestyle). */}
+          already trained today (done box, names what is next), catch-up or
+          the next day to start, no plan days (only Freestyle). */}
       <section className="px-[22px] pt-[22px]">
         <p className="font-semibold text-[12px] tracking-[0.22em] text-primary uppercase">
           {t.home.round} {state.displayRound}
@@ -213,10 +244,22 @@ export default async function Home() {
                   ? `${joinWords(t.home.restNoTraining, t.home.restNextUp, nextName)}.`
                   : t.home.restNoTraining;
               }
+              if (catchUpIsNext) {
+                const n = catchUp.picks.length;
+                return joinWords(
+                  n,
+                  n === 1 ? t.home.exercise : t.home.exercises,
+                  t.home.catchUpPicksSuffix
+                );
+              }
               if (!nextDay) return t.home.noPlanDaysBody;
               const n = counts.get(nextDay.id) ?? 0;
+              const extras = nextDayExercises.filter((e) => e.isExtra).length;
+              const musts = nextDayExercises.length - extras;
               return [
-                `${n} ${n === 1 ? t.home.exercise : t.home.exercises}`,
+                extras > 0
+                  ? `${musts} ${musts === 1 ? t.home.mustCount : t.home.mustsCount} · ${extras} ${extras === 1 ? t.home.extraCount : t.home.extrasCount}`
+                  : `${n} ${n === 1 ? t.home.exercise : t.home.exercises}`,
                 readyCount > 0 ? `${readyCount} ${t.home.liftsReady}` : null,
                 lastTrained,
               ]
@@ -261,6 +304,60 @@ export default async function Home() {
                 <p className="mt-2 text-center text-[12px] tracking-[0.18em] text-muted-foreground uppercase">
                   {joinWords(t.home.nextAfterToday, nextName)}
                 </p>
+              )}
+            </>
+          ) : showCatchUpBlock ? (
+            <>
+              <ul className="mt-3.5 flex flex-col gap-2">
+                {catchUp.picks.map((pick) => (
+                  <li key={pick.exerciseId} className="flex flex-col gap-0.5">
+                    <div className="flex items-baseline justify-between gap-2.5">
+                      <span className="flex min-w-0 items-baseline gap-1.5">
+                        <span className="truncate text-sm font-semibold">
+                          {pick.name}
+                        </span>
+                        {!pick.isMust && (
+                          <span className="shrink-0 rounded-full border border-foreground/15 px-1.5 py-px text-[10px] tracking-[0.08em] text-muted-foreground">
+                            {t.common.extraTag}
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 font-display text-[15px] font-semibold tracking-[0.08em] text-muted-foreground">
+                        {pick.targetSets} × {pick.repMin}–{pick.repMax}
+                      </span>
+                    </div>
+                    {pick.reason && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {t.muscles[pick.reason.muscle]}:{" "}
+                        {joinWords(
+                          formatOneDecimal(pick.reason.done),
+                          t.home.catchUpReasonOf,
+                          formatOneDecimal(pick.reason.planned),
+                          t.home.catchUpReasonSuffix
+                        )}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {/* Resumes the open catch-up session when there is one. */}
+              <form action={startCatchUpSessionAction} className="mt-3.5">
+                <button
+                  type="submit"
+                  className="flex h-[50px] w-full items-center justify-center gap-2.5 rounded-[12px] bg-primary text-primary-foreground transition-transform active:scale-[0.98]"
+                >
+                  <span className="font-display text-[19px] font-semibold tracking-[0.14em] uppercase">
+                    {t.home.startWorkout}
+                  </span>
+                  <ArrowRight className="size-4" strokeWidth={2.6} />
+                </button>
+              </form>
+              {/* Not under an open catch-up session: skipping would end the
+                  round and leave that session behind. */}
+              {!catchUp.openSessionId && (
+                <div className="mt-2.5 text-center">
+                  <SkipCatchUpButton />
+                </div>
               )}
             </>
           ) : (
@@ -429,9 +526,9 @@ export default async function Home() {
             {t.home.thisRound}
           </span>
           <span className="font-display text-[15px] font-semibold tracking-[0.1em]">
-            {state.doneDayIds.size}{" "}
+            {progress.done}{" "}
             <span className="text-muted-foreground">
-              / {days.length} {t.home.roundDone.toUpperCase()}
+              / {progress.total} {t.home.roundDone.toUpperCase()}
             </span>
           </span>
         </div>
@@ -445,11 +542,23 @@ export default async function Home() {
               isNext={day.id === nextDay?.id}
               isDone={state.doneDayIds.has(day.id)}
               disabled={state.isRestDay}
-              nextDayName={nextDay?.name ?? null}
+              nextName={nextName}
               trainedToday={state.trainedToday}
               exerciseCount={counts.get(day.id) ?? 0}
             />
           ))}
+          {showCatchUpCard && (
+            <CatchUpCard
+              position={days.length + 1}
+              isNext={catchUpIsNext}
+              isDone={catchUp.status === "done"}
+              disabled={state.isRestDay}
+              nextName={nextName}
+              trainedToday={state.trainedToday}
+              pickCount={catchUp.picks.length}
+              hasOpenSession={catchUp.openSessionId !== null}
+            />
+          )}
         </div>
 
         {state.doneDayIds.size > 0 && (

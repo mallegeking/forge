@@ -33,6 +33,11 @@ export const de: Dictionary = {
       "Das Modell war nicht erreichbar. Prüf die Verbindung und versuch es erneut.",
     /** Tag on an extra (skippable) exercise wherever a day's list is shown. */
     extraTag: "extra",
+    /**
+     * Name des Nachhol-Tags überall, wo eine Einheit oder ein Tag angezeigt
+     * wird; der gespeicherte Name des reservierten Tags wird nie gezeigt.
+     */
+    catchUp: "Nachholen",
   },
 
   weekdays: [
@@ -141,6 +146,21 @@ export const de: Dictionary = {
     newRound: "Neue Runde starten",
     newRoundConfirm:
       "Neue Runde starten? Nicht erledigte Tage dieser Runde entfallen.",
+    // Unterzeile eines Plantags mit Extras: „7 Pflicht · 4 Extra"
+    mustCount: "Pflicht",
+    mustsCount: "Pflicht",
+    extraCount: "Extra",
+    extrasCount: "Extra",
+    // Nachholen ist dran: „6 Übungen aus dem, was in dieser Runde liegen blieb"
+    catchUpPicksSuffix: "aus dem, was in dieser Runde liegen blieb",
+    // Warum eine Übung dabei ist: „Brust: 6 von 13 geplanten Sätzen"
+    catchUpReasonOf: "von",
+    catchUpReasonSuffix: "geplanten Sätzen",
+    // Karte in der Rundenleiste, solange Tage offen sind und nichts liegen blieb.
+    catchUpNothingYet: "noch nichts nachzuholen",
+    skipCatchUp: "Nachholen überspringen",
+    skipCatchUpConfirm:
+      "Nachholen für diese Runde überspringen? Das Ausgelassene verfällt und die nächste Runde beginnt.",
   },
 
   settings: {
