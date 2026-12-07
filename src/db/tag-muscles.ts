@@ -1,7 +1,7 @@
 import { db } from "./index";
 import { describeTarget } from "./describe-target";
 import { exercises } from "./schema";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull, or } from "drizzle-orm";
 import { planTagFill } from "@/lib/exercise-catalog";
 import { formatSecondaryMuscles } from "@/lib/muscles";
 
@@ -12,8 +12,9 @@ import { formatSecondaryMuscles } from "@/lib/muscles";
 //   npm run db:tags              # dry run
 //   npm run db:tags -- --apply   # write
 //
-// An exercise that already has a primary muscle is never overwritten, so a
-// second run changes nothing. All writes happen in one transaction.
+// An exercise that already has a primary or a secondary muscle is never
+// overwritten (the UPDATE repeats that guard), so a second run changes
+// nothing. All writes happen in one transaction.
 
 const STATUS = {
   tag: "will tag",
@@ -66,19 +67,28 @@ async function tagMuscles() {
     process.exit(0);
   }
 
+  let tagged = 0;
   await db.transaction(async (tx) => {
     for (const { id, tags } of toTag) {
       if (!tags) continue;
-      await tx
+      // Only while both columns are still empty, as planTagFill decided.
+      const result = await tx
         .update(exercises)
         .set({
           primaryMuscle: tags.primary,
           secondaryMuscles: formatSecondaryMuscles(tags.secondary, tags.primary),
         })
-        .where(eq(exercises.id, id));
+        .where(
+          and(
+            eq(exercises.id, id),
+            or(isNull(exercises.primaryMuscle), eq(exercises.primaryMuscle, "")),
+            or(isNull(exercises.secondaryMuscles), eq(exercises.secondaryMuscles, ""))
+          )
+        );
+      tagged += result.rowsAffected;
     }
   });
-  console.log(`Tagged ${toTag.length} exercises.`);
+  console.log(`Tagged ${tagged} exercises.`);
   process.exit(0);
 }
 

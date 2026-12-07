@@ -719,9 +719,12 @@ export async function renameDay(id: string, name: string) {
 /**
  * Move a day one place up or down in its plan's order, like
  * reorderPrescription. The plan is renumbered 0..n-1 in the new order, so
- * days that shared an orderIndex still move.
+ * days that shared an orderIndex still move. The order decides which listing
+ * a payment from another day covers, so a complete round is moved on first
+ * (no rewind).
  */
 export async function reorderDay(id: string, direction: "up" | "down") {
+  await ensureRoundCurrent();
   const [row] = await db.select().from(programDays).where(eq(programDays.id, id));
   if (!row) return;
 

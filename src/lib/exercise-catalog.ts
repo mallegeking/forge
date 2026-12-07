@@ -529,6 +529,8 @@ function nameKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
+// Later entries replace earlier ones with the same key, so a name in
+// LIBRARY_MUSCLE_TAGS takes its tags from there, not from the catalog.
 const TAGS_BY_KEY = new Map<string, MuscleTags>([
   ...EXERCISE_CATALOG.map(
     (e) =>
@@ -541,7 +543,7 @@ const TAGS_BY_KEY = new Map<string, MuscleTags>([
 
 /**
  * Muscle tags for an exercise name: an exact match after trimming and ignoring
- * case, in the catalog first, then in LIBRARY_MUSCLE_TAGS. No fuzzy matching —
+ * case, in LIBRARY_MUSCLE_TAGS first, then in the catalog. No fuzzy matching —
  * "Hip Abduction Machine(Int)" is not "Hip Abduction Machine". Returns a fresh
  * object the caller may change.
  */
@@ -557,16 +559,28 @@ export type TagFillDecision = {
   tags: MuscleTags | null;
 };
 
+/** A stored tag column holds nothing: null or "". */
+function isTagEmpty(value: string | null): boolean {
+  return value === null || value === "";
+}
+
 /**
- * What the tag fill script does with each library exercise: an exercise that
- * already has a primary muscle is kept as it is (never overwritten), one with
- * a match is tagged, the rest are reported as having no match.
+ * What the tag fill script does with each library exercise: an exercise with
+ * a primary or any secondary muscle set is kept as it is (never overwritten),
+ * one with a match is tagged, the rest are reported as having no match.
  */
 export function planTagFill(
-  rows: { id: string; name: string; primaryMuscle: string | null }[]
+  rows: {
+    id: string;
+    name: string;
+    primaryMuscle: string | null;
+    secondaryMuscles: string | null;
+  }[]
 ): TagFillDecision[] {
-  return rows.map(({ id, name, primaryMuscle }) => {
-    if (primaryMuscle !== null) return { id, name, action: "keep", tags: null };
+  return rows.map(({ id, name, primaryMuscle, secondaryMuscles }) => {
+    if (!isTagEmpty(primaryMuscle) || !isTagEmpty(secondaryMuscles)) {
+      return { id, name, action: "keep", tags: null };
+    }
     const tags = muscleTagsFor(name);
     return tags
       ? { id, name, action: "tag", tags }

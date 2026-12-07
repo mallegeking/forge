@@ -159,13 +159,13 @@ describe("muscleTagsFor", () => {
 describe("planTagFill", () => {
   it("keeps a row that is already tagged, without tags", () => {
     expect(
-      planTagFill([{ id: "a", name: "Leg Curl", primaryMuscle: "glutes" }])
+      planTagFill([{ id: "a", name: "Leg Curl", primaryMuscle: "glutes", secondaryMuscles: null }])
     ).toEqual([{ id: "a", name: "Leg Curl", action: "keep", tags: null }]);
   });
 
   it("tags an untagged row that has a match", () => {
     expect(
-      planTagFill([{ id: "b", name: "Leg Curl", primaryMuscle: null }])
+      planTagFill([{ id: "b", name: "Leg Curl", primaryMuscle: null, secondaryMuscles: null }])
     ).toEqual([
       {
         id: "b",
@@ -178,7 +178,26 @@ describe("planTagFill", () => {
 
   it("reports an untagged row without a match", () => {
     expect(
-      planTagFill([{ id: "c", name: "Zercher Carry", primaryMuscle: null }])
+      planTagFill([{ id: "c", name: "Zercher Carry", primaryMuscle: null, secondaryMuscles: null }])
     ).toEqual([{ id: "c", name: "Zercher Carry", action: "no-match", tags: null }]);
+  });
+
+  it("keeps a row with secondaries set and no primary", () => {
+    expect(
+      planTagFill([{ id: "d", name: "Leg Curl", primaryMuscle: null, secondaryMuscles: "calves" }])
+    ).toEqual([{ id: "d", name: "Leg Curl", action: "keep", tags: null }]);
+  });
+
+  it("treats empty strings as no tag", () => {
+    expect(
+      planTagFill([{ id: "e", name: "Leg Curl", primaryMuscle: "", secondaryMuscles: "" }])
+    ).toEqual([
+      {
+        id: "e",
+        name: "Leg Curl",
+        action: "tag",
+        tags: { primary: "hamstrings", secondary: [] },
+      },
+    ]);
   });
 });
