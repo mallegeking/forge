@@ -100,7 +100,10 @@ export type RoundState = {
     /** The suggestion now; [] unless status is "open" or "next". */
     picks: CatchUpPickView[];
     size: number;
-    /** An unfinished catch-up session started today. */
+    /**
+     * An unfinished catch-up session started today in the stored round;
+     * null once the round state advanced past it.
+     */
     openSessionId: string | null;
   };
   /** Null when nextDay was never trained. */
@@ -144,6 +147,7 @@ export async function startNewRound(): Promise<void> {
 /**
  * What is left over in the stored round on the active plan: listings of the
  * round's done days that no session of the round paid, in plan order.
+ * Catch-up sessions never pay: their list is frozen when they start.
  */
 export async function getRoundLeftovers(): Promise<LeftoverView[]> {
   const { stored } = await loadRound(new Date());
@@ -186,13 +190,13 @@ async function loadRound(
     ]);
   const base = parseIntSetting(baseRaw, 0);
 
-  const [plan, sessions, trainedTodaySession, work, openSessionId] =
+  const [plan, sessions, trainedTodaySession, work, openInStoredRound] =
     await Promise.all([
       getActivePlan(),
       getRoundSessions(storedRound),
       completedPlanSessionToday(now),
       getRoundWork(storedRound),
-      openCatchUpSessionToday(now),
+      openCatchUpSessionToday(now, storedRound),
     ]);
   const { days } = plan;
   const listings = plan.program ? await getPlanListings(plan.program.id) : [];
@@ -252,6 +256,10 @@ async function loadRound(
     const info = exerciseInfo.get(exerciseId);
     return { name: info?.name ?? "", type: info?.type ?? "isolation" };
   };
+  // A catch-up session belongs to the round it was started in: once the
+  // state describes the next round (after a skip, before it is persisted),
+  // it is no longer open for resuming.
+  const openSessionId = resolved.advanced ? null : openInStoredRound;
   const picks: CatchUpPickView[] =
     !resolved.advanced && (status === "open" || status === "next")
       ? suggestion.map((p) => ({ ...p, ...describe(p.exerciseId) }))
@@ -407,10 +415,14 @@ async function getExerciseInfo(
 }
 
 /**
- * Id of the latest unfinished catch-up session started today, if any (any
- * round). The one lookup for it: home's resume and startCatchUpSession agree.
+ * Id of the latest unfinished catch-up session started today in `round`, if
+ * any. A catch-up session is resumable only in its own round. Reported as
+ * RoundState.catchUp.openSessionId, which home and startCatchUpSession share.
  */
-export async function openCatchUpSessionToday(now: Date): Promise<string | null> {
+async function openCatchUpSessionToday(
+  now: Date,
+  round: number
+): Promise<string | null> {
   const [start, end] = todayBounds(now);
   const [row] = await db
     .select({ id: workoutSessions.id })
@@ -418,6 +430,7 @@ export async function openCatchUpSessionToday(now: Date): Promise<string | null>
     .where(
       and(
         eq(workoutSessions.dayId, CATCHUP_DAY_ID),
+        eq(workoutSessions.roundNumber, round),
         isNull(workoutSessions.completedAt),
         gte(workoutSessions.performedAt, start),
         lt(workoutSessions.performedAt, end)

@@ -24,7 +24,6 @@ import {
   getStoredRound,
   getStoredRoundProgress,
   isRestDayAt,
-  openCatchUpSessionToday,
 } from "@/lib/round";
 import { formatRestWeekdays, mayStartSession } from "@/lib/rotation";
 import {
@@ -221,20 +220,22 @@ async function ensureCatchUpDay(): Promise<void> {
 }
 
 /**
- * Start (or resume) the round's catch-up session. An unfinished one started
- * today is resumed. Otherwise a new one is refused (null) on a rest weekday,
- * and unless catch-up is open or next with something to suggest. The new
- * session belongs to the active plan and the current round (moved on first
- * if complete), and freezes the suggestion into its entries, so the list does
- * not shift while sets are logged.
+ * Start (or resume) the round's catch-up session. The round is moved on
+ * first if complete; an unfinished catch-up session started today in that
+ * round is then resumed, even on a rest weekday. Otherwise a new one is
+ * refused (null) on a rest weekday, and unless catch-up is open or next with
+ * something to suggest. The new session belongs to the active plan and the
+ * current round, and freezes the suggestion into its entries, so the list
+ * does not shift while sets are logged.
  */
 export async function startCatchUpSession(): Promise<string | null> {
   const now = new Date();
-  const existing = await openCatchUpSessionToday(now);
+  const round = await ensureRoundCurrent(now);
+  // Looked up for the stored round, null once the round moved on.
+  const existing = round.catchUp.openSessionId;
   if (existing) return existing;
   if (!mayStartSession(await isRestDayAt(now), false)) return null;
 
-  const round = await ensureRoundCurrent(now);
   const { status, picks } = round.catchUp;
   if (!(status === "next" || status === "open") || picks.length === 0) {
     return null;
