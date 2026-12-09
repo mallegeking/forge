@@ -1,4 +1,5 @@
 import { db } from "./index";
+import { describeTarget } from "./describe-target";
 import { programDays, programs, settings, workoutSessions } from "./schema";
 import { asc, eq, gte, ne } from "drizzle-orm";
 import { getSetting } from "@/lib/settings-store";
@@ -27,25 +28,6 @@ import { FREESTYLE_PROGRAM_ID } from "@/lib/freestyle";
 // past the training week) is refused without writing anything.
 
 const MARKER_KEY = "rotationCutoverDone";
-
-/**
- * The database this run works on, without credentials: the path for a
- * `file:` URL, otherwise the URL without user, password or query (where an
- * auth token can sit). Same default as src/db/index.ts.
- */
-function describeTarget(): string {
-  const raw = process.env.TURSO_DATABASE_URL ?? "file:local.db";
-  if (raw.startsWith("file:")) return raw.slice("file:".length);
-  try {
-    const url = new URL(raw);
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    return url.toString();
-  } catch {
-    return "(unparseable TURSO_DATABASE_URL)";
-  }
-}
 
 async function cutover() {
   console.log(`Database: ${describeTarget()}`);

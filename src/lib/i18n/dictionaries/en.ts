@@ -30,6 +30,14 @@ export const en = {
     aiOverloaded: "The model is briefly overloaded. Retrying usually works.",
     aiAuthError: "The provider rejected the API key — check the coach settings.",
     aiUnreachable: "Couldn't reach the model. Check your connection and retry.",
+    /** Tag on an extra (skippable) exercise wherever a day's list is shown. */
+    extraTag: "extra",
+    /**
+     * The catch-up day's name wherever a session or day is shown (home,
+     * session header, receipt, history); the reserved day's stored name is
+     * never displayed.
+     */
+    catchUp: "Catch-up",
   },
 
   weekdays: [
@@ -137,6 +145,21 @@ export const en = {
     newRound: "Start a new round",
     newRoundConfirm:
       "Start a new round? Days not done in this round are dropped.",
+    // Next-up sub-line of a plan day with extras: "7 musts · 4 extras"
+    mustCount: "must",
+    mustsCount: "musts",
+    extraCount: "extra",
+    extrasCount: "extras",
+    // Catch-up next: "6 exercises from this round's skipped work"
+    catchUpPicksSuffix: "from this round's skipped work",
+    // Why a pick is in: "Chest: 6 of 13 planned sets"
+    catchUpReasonOf: "of",
+    catchUpReasonSuffix: "planned sets",
+    // Rail card while plan days remain and nothing is left over yet.
+    catchUpNothingYet: "nothing to catch up yet",
+    skipCatchUp: "Skip catch-up",
+    skipCatchUpConfirm:
+      "Skip catch-up for this round? The skipped work is dropped and the next round starts.",
   },
 
   settings: {
@@ -335,6 +358,15 @@ export const en = {
     injuryNotePlaceholder: "Injury note (optional)…",
     editExerciseHint:
       "Changes apply everywhere this exercise appears — history and charts stay attached.",
+    must: "Must",
+    extra: "Extra",
+    catchUpDay: "Catch-up day",
+    catchUpHint: "Ends each round with a session built from what you skipped.",
+    catchUpSize: "Exercises at most",
+    primaryMuscle: "Primary muscle",
+    secondaryMuscles: "Secondary muscles",
+    muscleNotSet: "Not set",
+    noMuscleSet: "No muscle set",
   },
 
   session: {
@@ -401,6 +433,10 @@ export const en = {
     coachHold: "Hold",
     coachPlateau: "Plateau",
     coachFirstTime: "First time",
+    // Catch-up session: removes an exercise with no set logged from the list.
+    dropExercise: "Drop from this session",
+    // Catch-up picker: the round's remaining leftovers, listed before the library.
+    leftoversHeading: "Left over this round",
   },
 
   receipt: {
@@ -419,7 +455,6 @@ export const en = {
     kg: "KG",
     // "2 of 5 days done": plan days done in the round
     daysDone: "days done",
-    next: "Next",
     done: "Done",
     min: "min",
     noPrs: "No new PRs",
@@ -469,6 +504,25 @@ export const en = {
     e1rm: "Estimated 1RM",
     currentE1rm: "Current estimate",
     noData: "No sessions logged yet.",
+  },
+
+  muscles: {
+    chest: "Chest",
+    lats: "Lats",
+    upper_back: "Upper back",
+    front_delts: "Front delts",
+    side_delts: "Side delts",
+    rear_delts: "Rear delts",
+    biceps: "Biceps",
+    triceps: "Triceps",
+    forearms: "Forearms",
+    quads: "Quads",
+    hamstrings: "Hamstrings",
+    glutes: "Glutes",
+    adductors: "Adductors",
+    calves: "Calves",
+    abs: "Abs",
+    lower_back: "Lower back",
   },
 };
 

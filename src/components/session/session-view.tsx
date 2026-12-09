@@ -35,10 +35,13 @@ import {
   formatWeight,
   formatSet,
   formatRelativeDay,
+  formatOneDecimal,
+  joinWords,
   shortDayName,
 } from "@/lib/format";
 // Pure rules only (no database imports), so safe in this client bundle.
 import { isoWeekday } from "@/lib/rotation";
+import type { CatchUpStatus } from "@/lib/catchup";
 import {
   logSetAction,
   updateSetAction,
@@ -47,6 +50,8 @@ import {
   reopenSessionAction,
   saveNoteAction,
   exerciseSessionContextAction,
+  addCatchUpEntryAction,
+  removeCatchUpEntryAction,
 } from "@/app/actions";
 import { useT, useLocale } from "@/components/i18n/i18n-provider";
 import {
@@ -59,6 +64,7 @@ import type {
   SessionView as SessionViewData,
   SessionExerciseView,
   LoggedSetRow,
+  RoundProgressView,
 } from "@/lib/queries";
 
 const EASE = "cubic-bezier(0.22,1,0.36,1)";
@@ -78,11 +84,13 @@ const PLACEHOLDER_EXERCISE: SessionExerciseView = {
   isBodyweightPlus: false,
   orderIndex: 0,
   ...FREESTYLE_RX,
+  isExtra: false,
   loggedSets: [],
   note: null,
   lastSession: null,
   readiness: "building",
   tip: null,
+  catchUpReason: null,
 };
 
 type Highlight = {
@@ -93,20 +101,32 @@ type Highlight = {
 
 type RoundAfter = { done: number; nextDay: { name: string } | null };
 
+/** A leftover the catch-up picker offers, with the listing it was skipped on. */
+export type SessionLeftover = {
+  exerciseId: string;
+  targetSets: number;
+  repMin: number;
+  repMax: number;
+  isExtra: boolean;
+};
+
 type Receipt = {
   volumeT: string;
   totalSets: number;
   /** null when the wall-clock span is meaningless (resumed much later). */
   durationMin: number | null;
   highlights: Highlight[];
+  exerciseCount: number;
 };
 
 export function SessionView({
   view,
   roundTotal,
   roundAfter,
+  catchUpStatus,
   exerciseCount,
   library,
+  leftovers,
 }: {
   view: SessionViewData;
   /** Days in the active plan's round. */
@@ -115,11 +135,22 @@ export function SessionView({
    * Days done in the round, and the next day, as they will read once this
    * session finishes: with at least one set logged (its day counts), or with
    * none (it counts for nothing). The receipt picks by its own set count.
+   * Only shown while the round has no catch-up (`catchUpStatus` "off").
    */
   roundAfter: Record<"withSets" | "withoutSets", RoundAfter>;
+  /**
+   * The round's catch-up status. Unless it is "off", the receipt's progress
+   * and next lines wait for completeSessionAction's answer.
+   */
+  catchUpStatus: CatchUpStatus;
   exerciseCount: number;
   /** Exercise library, for picking movements mid-session (freestyle). */
   library: Exercise[];
+  /**
+   * Catch-up sessions: the round's leftovers not already in the session, in
+   * plan order; [] otherwise.
+   */
+  leftovers: SessionLeftover[];
 }) {
   const t = useT();
   const locale = useLocale();
@@ -129,19 +160,34 @@ export function SessionView({
 
   // Off-plan session: nothing is prescribed, exercises are picked as you go.
   const isFreestyle = view.session.isFreestyle;
+  // The round's catch-up session: a frozen list the athlete can drop from and
+  // add to; each change is written through as it happens.
+  const isCatchUp = view.session.isCatchUp;
+  // Both kinds pick exercises mid-session.
+  const canAdd = isFreestyle || isCatchUp;
 
-  // Exercises added mid-session. They live client-side until their first set is
-  // logged — an exercise with no sets isn't part of the session, so there's
-  // nothing for the server to store. Once a set lands, getSessionView returns
-  // the exercise and the local copy is deduped away, so the server stays the
-  // source of truth.
+  // Exercises added mid-session. In freestyle they live client-side until
+  // their first set is logged — an exercise with no sets isn't part of the
+  // session, so there's nothing for the server to store. In catch-up the add
+  // is written as an entry at once. Either way, once the server lists the
+  // exercise the local copy is deduped away, so the server stays the source
+  // of truth.
   const [added, setAdded] = useState<SessionExerciseView[]>([]);
+  // Exercises dropped from a catch-up session, hidden at once rather than
+  // when the server's list catches up. Re-adding one takes it out again.
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(() => new Set());
   const [pickerOpen, setPickerOpen] = useState(false);
   const exercises = useMemo(() => {
-    if (added.length === 0) return view.exercises;
-    const known = new Set(view.exercises.map((e) => e.exerciseId));
-    return [...view.exercises, ...added.filter((a) => !known.has(a.exerciseId))];
-  }, [view.exercises, added]);
+    if (added.length === 0 && dropped.size === 0) return view.exercises;
+    const server = view.exercises.filter((e) => !dropped.has(e.exerciseId));
+    const known = new Set(server.map((e) => e.exerciseId));
+    return [
+      ...server,
+      ...added.filter(
+        (a) => !known.has(a.exerciseId) && !dropped.has(a.exerciseId)
+      ),
+    ];
+  }, [view.exercises, added, dropped]);
 
   const isDeload = view.session.isDeload;
   const startAt = view.session.performedAt.getTime();
@@ -161,48 +207,58 @@ export function SessionView({
     [isDeload, rxOf]
   );
 
-  // Per-exercise logged sets, seeded from what's already persisted (a resumed
-  // session keeps its history). The DB stays the source of truth — each logged
-  // set is written through `logSetAction`.
-  const [logged, setLogged] = useState<LoggedSetRow[][]>(() =>
-    view.exercises.map((ex) => ex.loggedSets)
+  // Per-exercise logged sets, keyed by exercise id and seeded from what's
+  // already persisted (a resumed session keeps its history). Keyed by id, not
+  // position, because a catch-up session's list shrinks when an exercise is
+  // dropped. The DB stays the source of truth — each logged set is written
+  // through `logSetAction`.
+  const [logged, setLogged] = useState<Record<string, LoggedSetRow[]>>(() =>
+    Object.fromEntries(view.exercises.map((ex) => [ex.exerciseId, ex.loggedSets]))
   );
+  const loggedOf = (exerciseId: string) => logged[exerciseId] ?? [];
 
-  /**
-   * Update one exercise's logged sets by position, growing the array if the
-   * exercise was added mid-session. A plain `.map()` would silently drop the
-   * write for an index past the end.
-   */
+  /** Update one exercise's logged sets. */
   const updateLogged = useCallback(
-    (index: number, fn: (rows: LoggedSetRow[]) => LoggedSetRow[]) => {
-      setLogged((prev) => {
-        const next = prev.slice();
-        while (next.length <= index) next.push([]);
-        next[index] = fn(next[index] ?? []);
-        return next;
-      });
+    (exerciseId: string, fn: (rows: LoggedSetRow[]) => LoggedSetRow[]) => {
+      setLogged((prev) => ({ ...prev, [exerciseId]: fn(prev[exerciseId] ?? []) }));
     },
     []
   );
 
   // Start on the first exercise that still has sets to log.
-  const initialIndex = useMemo(() => {
-    const i = exercises.findIndex(
-      (ex, idx) => exercises[idx].loggedSets.length < effSetsOf(ex)
-    );
-    return i === -1 ? 0 : i;
-  }, [exercises, effSetsOf]);
+  const initialExercise = useMemo(
+    () =>
+      exercises.find((ex) => ex.loggedSets.length < effSetsOf(ex)) ??
+      exercises[0],
+    [exercises, effSetsOf]
+  );
 
-  const [exIndex, setExIndex] = useState(initialIndex);
+  // The exercise on screen, by id: its position moves when an exercise before
+  // it is dropped, or when the server's list replaces the local one.
+  const [currentId, setCurrentId] = useState<string | null>(
+    () => initialExercise?.exerciseId ?? null
+  );
+  const currentIdRef = useRef(currentId);
+  useEffect(() => {
+    currentIdRef.current = currentId;
+  }, [currentId]);
+  const found = exercises.findIndex((e) => e.exerciseId === currentId);
+  const exIndex = found === -1 ? 0 : found;
   const [screen, setScreen] = useState<"session" | "done">("session");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  // The round as the server reports it once this session is completed; null
+  // until the answer arrives. Counts which finish it answers, so a late answer
+  // to an earlier finish (before "Continue workout") is ignored.
+  const [progress, setProgress] = useState<RoundProgressView | null>(null);
+  const finishCount = useRef(0);
 
-  // A freestyle session starts with nothing in it. Rather than branch every
-  // hook below on an empty list, fall back to a placeholder the UI never
-  // renders — the empty state is handled in the markup.
+  // A freestyle session starts with nothing in it (and a catch-up session can
+  // have every exercise dropped). Rather than branch every hook below on an
+  // empty list, fall back to a placeholder the UI never renders — the empty
+  // state is handled in the markup.
   const ex = exercises[exIndex] ?? PLACEHOLDER_EXERCISE;
   const isEmpty = exercises.length === 0;
-  const cur = logged[exIndex] ?? [];
+  const cur = loggedOf(ex.exerciseId);
   const effSets = effSetsOf(ex);
   // Freestyle has no prescribed volume, so there's no target to "meet": the
   // primary button keeps offering the next set until you finish or move on.
@@ -214,15 +270,11 @@ export function SessionView({
   // Seed the steppers for an exercise: the last set you logged for it, else the
   // first set of last time (lightened on a deload), else the top of the range.
   const seedFor = useCallback(
-    (i: number, currentLogged: LoggedSetRow[][]) => {
-      const e = exercises[i];
-      const own = currentLogged[i];
-      if (own && own.length > 0) {
+    (e: SessionExerciseView | undefined, own: LoggedSetRow[]) => {
+      if (own.length > 0) {
         const last = own[own.length - 1];
         return { weight: last.weightKg, reps: last.reps };
       }
-      // An exercise added a moment ago isn't in `exercises` yet (state lands on
-      // the next render) — seed it blank rather than crashing.
       if (!e) return { weight: 0, reps: FREESTYLE_RX.repMax };
       const fromHistory = e.lastSession?.sets[0]?.weightKg ?? 0;
       const weight =
@@ -231,11 +283,15 @@ export function SessionView({
           : fromHistory;
       return { weight, reps: e.repMax };
     },
-    [exercises, isDeload, rxOf]
+    [isDeload]
   );
 
-  const [weight, setWeight] = useState(() => seedFor(initialIndex, exercises.map((e) => e.loggedSets)).weight);
-  const [reps, setReps] = useState(() => seedFor(initialIndex, exercises.map((e) => e.loggedSets)).reps);
+  const [weight, setWeight] = useState(
+    () => seedFor(initialExercise, initialExercise?.loggedSets ?? []).weight
+  );
+  const [reps, setReps] = useState(
+    () => seedFor(initialExercise, initialExercise?.loggedSets ?? []).reps
+  );
   // Per-tap weight increment — cycles through machine-friendly steps so fixed
   // machines (e.g. a 2 kg or 5 kg pin) can be dialled in as fast as plates.
   const [weightStep, setWeightStep] = useState(2.5);
@@ -353,22 +409,27 @@ export function SessionView({
   const freshTipFor = useRef<string | null>(null);
 
   // --- Mutations ------------------------------------------------------------
-  const moveTo = useCallback(
-    (i: number) => {
-      setExIndex(i);
+  /** Show an exercise (or none) and reseed the steppers for it. */
+  const showExercise = useCallback(
+    (e: SessionExerciseView | undefined) => {
+      setCurrentId(e?.exerciseId ?? null);
       setRestEnd(null);
       setTransition(null);
       setFlashUntil(0);
       setNoteOpen(false);
       setEditingSetId(null);
       setLogged((prev) => {
-        const sd = seedFor(i, prev);
+        const sd = seedFor(e, e ? (prev[e.exerciseId] ?? []) : []);
         setWeight(sd.weight);
         setReps(sd.reps);
         return prev;
       });
     },
     [seedFor]
+  );
+  const moveTo = useCallback(
+    (i: number) => showExercise(exercises[i]),
+    [exercises, showExercise]
   );
 
   const logSet = useCallback(() => {
@@ -381,7 +442,9 @@ export function SessionView({
       reps,
     };
     const complete = !isFreestyle && cur.length + 1 >= effSets;
-    updateLogged(exIndex, (rows) => [...rows, optimistic]);
+    // Captured now: the list (and the position) can change before the save.
+    const exerciseId = ex.exerciseId;
+    updateLogged(exerciseId, (rows) => [...rows, optimistic]);
     setFlashUntil(0);
     if (!complete) {
       setRestTotal(ex.defaultRestSeconds);
@@ -390,11 +453,11 @@ export function SessionView({
     startTransition(async () => {
       const saved = await logSetAction({
         sessionId: view.session.id,
-        exerciseId: ex.exerciseId,
+        exerciseId,
         weightKg: weight,
         reps,
       });
-      updateLogged(exIndex, (rows) =>
+      updateLogged(exerciseId, (rows) =>
         rows.map((s) =>
           s.id === tempId
             ? { ...s, id: saved.id, setNumber: saved.setNumber }
@@ -408,7 +471,6 @@ export function SessionView({
     reps,
     effSets,
     ex,
-    exIndex,
     isFreestyle,
     updateLogged,
     view.session.id,
@@ -420,7 +482,7 @@ export function SessionView({
   const commitSetEdit = useCallback(
     (setId: string, weightKg: number, reps: number) => {
       setEditingSetId(null);
-      updateLogged(exIndex, (rows) =>
+      updateLogged(ex.exerciseId, (rows) =>
         rows.map((s) => (s.id === setId ? { ...s, weightKg, reps } : s))
       );
       startTransition(async () => {
@@ -432,59 +494,84 @@ export function SessionView({
         });
       });
     },
-    [exIndex, updateLogged, view.session.id, startTransition]
+    [ex.exerciseId, updateLogged, view.session.id, startTransition]
   );
 
   // Delete a logged set (optimistic). The server reindexes the remaining sets.
   const removeSet = useCallback(
     (setId: string) => {
       setEditingSetId(null);
-      updateLogged(exIndex, (rows) => rows.filter((s) => s.id !== setId));
+      updateLogged(ex.exerciseId, (rows) => rows.filter((s) => s.id !== setId));
       startTransition(async () => {
         await deleteSetAction({ id: setId, sessionId: view.session.id });
       });
     },
-    [exIndex, updateLogged, view.session.id, startTransition]
+    [ex.exerciseId, updateLogged, view.session.id, startTransition]
   );
 
   /**
-   * Add an exercise to this session and jump straight to it. Nothing is written
-   * server-side yet — the exercise becomes part of the session when its first
-   * set is logged (which is also what makes it survive a reload).
+   * Add an exercise to this session and jump straight to it. In freestyle
+   * nothing is written server-side yet — the exercise becomes part of the
+   * session when its first set is logged (which is also what makes it survive
+   * a reload). In catch-up it is written as an entry at once, with the
+   * leftover's sets and rep range (or the freestyle default when it is not a
+   * leftover), the same values the server stores, so a reload shows the same.
    */
   const addExercise = useCallback(
     (exerciseId: string, meta: PickedExercise) => {
       setPickerOpen(false);
-      const existing = exercises.findIndex((e) => e.exerciseId === exerciseId);
-      if (existing !== -1) {
-        moveTo(existing);
+      const existing = exercises.find((e) => e.exerciseId === exerciseId);
+      if (existing) {
+        showExercise(existing);
         return;
       }
+      const leftover = isCatchUp
+        ? leftovers.find((l) => l.exerciseId === exerciseId)
+        : undefined;
+      const entry: SessionExerciseView = {
+        prescriptionId: `unprescribed:${exerciseId}`,
+        exerciseId,
+        name: meta.name,
+        type: meta.type,
+        injuryNote: null,
+        defaultRestSeconds: meta.defaultRestSeconds,
+        isBodyweightPlus: meta.isBodyweightPlus,
+        orderIndex: exercises.length,
+        ...(leftover
+          ? {
+              targetSets: leftover.targetSets,
+              repMin: leftover.repMin,
+              repMax: leftover.repMax,
+            }
+          : FREESTYLE_RX),
+        // A catch-up entry that is not a skipped must is stored as an extra.
+        isExtra: isCatchUp ? (leftover?.isExtra ?? true) : false,
+        loggedSets: [],
+        note: null,
+        lastSession: null,
+        readiness: "building",
+        tip: null,
+        catchUpReason: null,
+      };
       setAdded((prev) => [
-        ...prev,
-        {
-          prescriptionId: `unprescribed:${exerciseId}`,
-          exerciseId,
-          name: meta.name,
-          type: meta.type,
-          injuryNote: null,
-          defaultRestSeconds: meta.defaultRestSeconds,
-          isBodyweightPlus: meta.isBodyweightPlus,
-          orderIndex: exercises.length,
-          ...FREESTYLE_RX,
-          loggedSets: [],
-          note: null,
-          lastSession: null,
-          readiness: "building",
-          tip: null,
-        },
+        ...prev.filter((a) => a.exerciseId !== exerciseId),
+        entry,
       ]);
-      moveTo(exercises.length);
+      setDropped((prev) => {
+        if (!prev.has(exerciseId)) return prev;
+        const next = new Set(prev);
+        next.delete(exerciseId);
+        return next;
+      });
+      showExercise(entry);
 
-      // Fill in "last time" and the readiness flag for a machine you've
-      // trained before. Prescribed exercises get this from the server render;
-      // one picked mid-session has to ask for it.
       startTransition(async () => {
+        if (isCatchUp) {
+          await addCatchUpEntryAction({ sessionId: view.session.id, exerciseId });
+        }
+        // Fill in "last time" and the readiness flag for a machine you've
+        // trained before. Prescribed exercises get this from the server
+        // render; one picked mid-session has to ask for it.
         const ctx = await exerciseSessionContextAction({
           sessionId: view.session.id,
           exerciseId,
@@ -498,17 +585,46 @@ export function SessionView({
           )
         );
         // Seed the steppers from what you lifted last time, as the normal
-        // per-exercise flow does — but never overwrite sets already logged.
+        // per-exercise flow does — but only while the exercise is still on
+        // screen, and never over sets already logged.
+        if (currentIdRef.current !== exerciseId) return;
         setLogged((cur) => {
-          if ((cur[exercises.length] ?? []).length === 0) {
+          if ((cur[exerciseId] ?? []).length === 0) {
             setWeight(ctx.lastSession!.sets[0]?.weightKg ?? 0);
           }
           return cur;
         });
       });
     },
-    [exercises, moveTo, view.session.id, startTransition]
+    [
+      exercises,
+      isCatchUp,
+      leftovers,
+      showExercise,
+      view.session.id,
+      startTransition,
+    ]
   );
+
+  /**
+   * Drop the exercise on screen from a catch-up session. Only while it has no
+   * set logged here (the server refuses otherwise): logged work keeps its
+   * entry. The next exercise takes its place on screen.
+   */
+  const dropExercise = useCallback(() => {
+    const target = exercises[exIndex];
+    if (!target || (logged[target.exerciseId] ?? []).length > 0) return;
+    const remaining = exercises.filter((e) => e.exerciseId !== target.exerciseId);
+    setDropped((prev) => new Set(prev).add(target.exerciseId));
+    setAdded((prev) => prev.filter((a) => a.exerciseId !== target.exerciseId));
+    showExercise(remaining[Math.min(exIndex, remaining.length - 1)]);
+    startTransition(async () => {
+      await removeCatchUpEntryAction({
+        sessionId: view.session.id,
+        exerciseId: target.exerciseId,
+      });
+    });
+  }, [exercises, exIndex, logged, showExercise, view.session.id, startTransition]);
 
   // Advance to the next exercise and start a skippable transition rest using
   // that exercise's rest time. Only the primary "Next" button calls this —
@@ -525,21 +641,27 @@ export function SessionView({
   }, [exercises, exIndex, moveTo, ensureAudio]);
 
   const finish = useCallback(() => {
-    // Guard against an accidental finish: if any exercise still has sets to log,
-    // confirm before sealing the session.
-    // Freestyle has no prescribed volume, so there's nothing to be short of.
-    const incomplete = isFreestyle
-      ? 0
-      : exercises.filter((e, i) => (logged[i] ?? []).length < effSetsOf(e))
-          .length;
+    // Guard against an accidental finish: if a must still has sets to log,
+    // confirm before sealing the session. Extras are routinely left.
+    // Freestyle has no prescribed volume, so there's nothing to be short of;
+    // catch-up is optional work, and finishing it empty is the way out of one
+    // started by mistake.
+    const incomplete =
+      isFreestyle || isCatchUp
+        ? 0
+        : exercises.filter(
+            (e) =>
+              !e.isExtra &&
+              (logged[e.exerciseId] ?? []).length < effSetsOf(e)
+          ).length;
     if (incomplete > 0 && !window.confirm(t.session.finishConfirm)) return;
 
     let volKg = 0;
     let totalSets = 0;
     const highlights: Highlight[] = [];
 
-    exercises.forEach((e, i) => {
-      const sets = logged[i] ?? [];
+    exercises.forEach((e) => {
+      const sets = logged[e.exerciseId] ?? [];
       totalSets += sets.length;
       sets.forEach((s) => (volKg += s.weightKg * s.reps));
       if (sets.length === 0) return;
@@ -597,11 +719,15 @@ export function SessionView({
       totalSets,
       durationMin: rawMin <= 240 ? rawMin : null,
       highlights: highlights.slice(0, 3),
+      exerciseCount: isCatchUp ? exercises.length : exerciseCount,
     });
     setRestEnd(null);
     setScreen("done");
+    setProgress(null);
+    const finishNo = ++finishCount.current;
     startTransition(async () => {
-      await completeSessionAction({ sessionId: view.session.id });
+      const answer = await completeSessionAction({ sessionId: view.session.id });
+      if (finishCount.current === finishNo) setProgress(answer);
     });
   }, [
     exercises,
@@ -609,6 +735,8 @@ export function SessionView({
     effSetsOf,
     rxOf,
     isFreestyle,
+    isCatchUp,
+    exerciseCount,
     clockBase,
     t,
     view.session.id,
@@ -618,6 +746,8 @@ export function SessionView({
   // Reopen a finished session from the receipt and drop back into logging.
   const continueWorkout = useCallback(() => {
     setReceipt(null);
+    setProgress(null);
+    finishCount.current++;
     setScreen("session");
     startTransition(async () => {
       await reopenSessionAction({ sessionId: view.session.id });
@@ -721,20 +851,42 @@ export function SessionView({
     setTipNonce((n) => n + 1);
   }, [exerciseId]);
 
+  // The reserved catch-up day's stored name is never shown.
+  const dayTitle = isCatchUp ? t.common.catchUp : shortDayName(view.dayName);
+
   // --- Receipt screen -------------------------------------------------------
   if (screen === "done" && receipt) {
-    const after =
-      receipt.totalSets > 0 ? roundAfter.withSets : roundAfter.withoutSets;
+    // The server's answer once it is in. Before that, only a round without
+    // catch-up shows the estimate rendered with the page (same values); with
+    // catch-up the lines wait, so the numbers never change in front of you.
+    let round: ReceiptRound | null = null;
+    if (progress) {
+      round = {
+        done: progress.done,
+        total: progress.total,
+        nextName:
+          progress.next == null
+            ? null
+            : progress.next.kind === "catchUp"
+              ? t.common.catchUp
+              : shortDayName(progress.next.name),
+      };
+    } else if (catchUpStatus === "off") {
+      const after =
+        receipt.totalSets > 0 ? roundAfter.withSets : roundAfter.withoutSets;
+      round = {
+        done: Math.min(after.done, roundTotal),
+        total: roundTotal,
+        nextName: after.nextDay ? shortDayName(after.nextDay.name) : null,
+      };
+    }
     return (
       <ReceiptScreen
-        dayName={view.dayName}
+        title={dayTitle}
         displayRound={view.session.displayRound}
         weekday={weekday}
         receipt={receipt}
-        exerciseCount={exerciseCount}
-        roundDone={Math.min(after.done, roundTotal)}
-        roundTotal={roundTotal}
-        nextDay={after.nextDay}
+        round={round}
         onDone={() => router.push("/")}
         onContinue={continueWorkout}
       />
@@ -743,7 +895,7 @@ export function SessionView({
 
   // --- Derived view state ---------------------------------------------------
   const segs = exercises.map((e, i) => {
-    const sets = (logged[i] ?? []).length;
+    const sets = loggedOf(e.exerciseId).length;
     // Freestyle prescribes no volume, so "done" just means you logged something.
     const done = isFreestyle ? sets > 0 : sets >= effSetsOf(e);
     if (done) return "bg-success";
@@ -794,6 +946,23 @@ export function SessionView({
       : t.session.finish;
   const primaryAction = !targetMet ? logSet : !isLast ? goNextExercise : finish;
 
+  // The leftovers still offered: the page leaves out the session's exercises
+  // as it loaded; the picker leaves out the list as it is now (adds included).
+  const leftoverExercises = leftovers.flatMap((l) => {
+    const e = library.find((x) => x.id === l.exerciseId);
+    return e ? [e] : [];
+  });
+  const picker = (
+    <ExercisePicker
+      library={library}
+      existingIds={new Set(exercises.map((e) => e.exerciseId))}
+      title={t.session.addExercise}
+      onPick={addExercise}
+      onDone={() => setPickerOpen(false)}
+      leftovers={leftoverExercises}
+    />
+  );
+
   // Freestyle drives itself: the primary button always logs the next set, so
   // moving on is an explicit choice rather than something the target triggers.
   const nextHint = isFreestyle
@@ -817,7 +986,9 @@ export function SessionView({
             onClick={() => {
               // Logged sets are already persisted; the confirm only guards
               // against accidentally leaving mid-workout.
-              const started = logged.some((rows) => rows.length > 0);
+              const started = Object.values(logged).some(
+                (rows) => rows.length > 0
+              );
               if (started && !window.confirm(t.session.leaveConfirm)) return;
               router.push("/");
             }}
@@ -828,7 +999,7 @@ export function SessionView({
           </button>
           <div className="flex min-w-0 flex-col">
             <span className="truncate font-display text-[17px] font-bold leading-none tracking-[0.14em] uppercase">
-              {isFreestyle ? t.session.freestyle : shortDayName(view.dayName)}
+              {isFreestyle ? t.session.freestyle : dayTitle}
             </span>
             <span className="mt-1 text-[10px] tracking-[0.16em] text-muted-foreground uppercase">
               {view.session.displayRound != null &&
@@ -849,37 +1020,44 @@ export function SessionView({
       >
         {segs.map((bg, i) => (
           <button
-            key={i}
+            key={exercises[i].exerciseId}
             type="button"
             onClick={() => moveTo(i)}
-            aria-label={`${t.session.exercise} ${i + 1}`}
+            aria-label={
+              exercises[i].isExtra
+                ? `${t.session.exercise} ${i + 1} · ${t.common.extraTag}`
+                : `${t.session.exercise} ${i + 1}`
+            }
             aria-current={i === exIndex ? "step" : undefined}
             className="-my-2 flex items-center py-2"
           >
+            {/* Extras: a thinner, dimmer bar — they are routinely left. */}
             <span
-              className={`h-1 w-full rounded-[2px] transition-colors duration-300 ${bg}`}
+              className={`w-full rounded-[2px] transition-colors duration-300 ${bg} ${
+                exercises[i].isExtra ? "h-[2px] opacity-60" : "h-1"
+              }`}
             />
           </button>
         ))}
       </div>
 
-      {/* A freestyle session opens empty — pick the first exercise to begin. */}
+      {/* A freestyle session opens empty — pick the first exercise to begin.
+          A catch-up session is empty once every exercise is dropped: add one,
+          or finish it. */}
       {isEmpty ? (
         <div className="px-[22px] pt-[18px]">
-          <h1 className="font-display text-[42px] font-bold leading-[0.95] tracking-[0.01em] uppercase">
-            {t.session.freestyleEmptyTitle}
-          </h1>
-          <p className="mt-2 text-[13px] leading-snug text-muted-foreground">
-            {t.session.freestyleEmptyBody}
-          </p>
+          {!isCatchUp && (
+            <>
+              <h1 className="font-display text-[42px] font-bold leading-[0.95] tracking-[0.01em] uppercase">
+                {t.session.freestyleEmptyTitle}
+              </h1>
+              <p className="mt-2 text-[13px] leading-snug text-muted-foreground">
+                {t.session.freestyleEmptyBody}
+              </p>
+            </>
+          )}
           {pickerOpen ? (
-            <ExercisePicker
-              library={library}
-              existingIds={new Set(exercises.map((e) => e.exerciseId))}
-              title={t.session.addExercise}
-              onPick={addExercise}
-              onDone={() => setPickerOpen(false)}
-            />
+            picker
           ) : (
             <button
               type="button"
@@ -891,18 +1069,36 @@ export function SessionView({
               </span>
             </button>
           )}
+          {isCatchUp && (
+            <button
+              type="button"
+              onClick={finish}
+              className="mt-2.5 flex h-[48px] w-full items-center justify-center rounded-[14px] bg-foreground/[0.08] text-muted-foreground active:bg-foreground/[0.16]"
+            >
+              <span className="font-display text-[15px] font-semibold tracking-[0.12em] uppercase">
+                {t.session.finish}
+              </span>
+            </button>
+          )}
         </div>
       ) : (
       <>
       {/* Exercise header — re-animates each time the exercise changes */}
       <div
-        key={exIndex}
+        key={ex.exerciseId}
         className="px-[22px] pt-[18px]"
         style={{ animation: `slideInRight 0.32s ${EASE} both` }}
       >
-        <span className="font-semibold text-[11px] tracking-[0.22em] text-primary uppercase">
-          {t.session.exercise} {exIndex + 1} {t.session.of} {exercises.length}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-[11px] tracking-[0.22em] text-primary uppercase">
+            {t.session.exercise} {exIndex + 1} {t.session.of} {exercises.length}
+          </span>
+          {ex.isExtra && (
+            <span className="shrink-0 rounded-full border border-foreground/15 px-1.5 py-px text-[10px] tracking-[0.08em] text-muted-foreground">
+              {t.common.extraTag}
+            </span>
+          )}
+        </div>
         {/* The title opens the exercise's history/plateau page — logged sets
             are already persisted, so navigating away loses nothing. */}
         <Link
@@ -935,8 +1131,30 @@ export function SessionView({
             </>
           )}
         </p>
+        {/* Why catch-up picked it: "Chest: 6 of 13 planned sets". */}
+        {ex.catchUpReason && (
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
+            {t.muscles[ex.catchUpReason.muscle]}:{" "}
+            {joinWords(
+              formatOneDecimal(ex.catchUpReason.done),
+              t.home.catchUpReasonOf,
+              formatOneDecimal(ex.catchUpReason.planned),
+              t.home.catchUpReasonSuffix
+            )}
+          </p>
+        )}
         {ex.injuryNote && (
           <p className="mt-1.5 text-[12px] text-destructive">⚠ {ex.injuryNote}</p>
+        )}
+        {isCatchUp && cur.length === 0 && (
+          <button
+            type="button"
+            onClick={dropExercise}
+            className="mt-1.5 flex items-center gap-1.5 text-[12px] text-muted-foreground"
+          >
+            <Trash2 className="size-3.5" strokeWidth={2.2} />
+            {t.session.dropExercise}
+          </button>
         )}
         <p className="mt-2 text-[12px] text-muted-foreground">
           {ex.lastSession ? (
@@ -1109,7 +1327,7 @@ export function SessionView({
             + {t.session.addNote}
           </button>
           <div className="flex items-center gap-3.5">
-            {isFreestyle && (
+            {canAdd && (
               <button
                 type="button"
                 onClick={() => setPickerOpen(true)}
@@ -1132,15 +1350,7 @@ export function SessionView({
           </div>
         </div>
 
-        {pickerOpen && (
-          <ExercisePicker
-            library={library}
-            existingIds={new Set(exercises.map((e) => e.exerciseId))}
-            title={t.session.addExercise}
-            onPick={addExercise}
-            onDone={() => setPickerOpen(false)}
-          />
-        )}
+        {pickerOpen && picker}
       </div>
       </>
       )}
@@ -1562,29 +1772,28 @@ function SheetButton({
   );
 }
 
+/** The receipt's round card and next line; display names already resolved. */
+type ReceiptRound = { done: number; total: number; nextName: string | null };
+
 function ReceiptScreen({
-  dayName,
+  title,
   displayRound,
   weekday,
   receipt,
-  exerciseCount,
-  roundDone,
-  roundTotal,
-  nextDay,
+  round,
   onDone,
   onContinue,
 }: {
-  dayName: string;
+  title: string;
   displayRound: number | null;
   weekday: number | null;
   receipt: Receipt;
-  exerciseCount: number;
-  roundDone: number;
-  roundTotal: number;
-  nextDay: { name: string } | null;
+  /** null while the server's answer is awaited: the lines are not shown. */
+  round: ReceiptRound | null;
   onDone: () => void;
   onContinue: () => void;
 }) {
+  const exerciseCount = receipt.exerciseCount;
   const t = useT();
   return (
     <div
@@ -1600,7 +1809,7 @@ function ReceiptScreen({
           {t.receipt.complete}
         </span>
         <h1 className="mt-2 font-display text-[54px] font-bold leading-[0.92] tracking-[0.02em] uppercase">
-          {shortDayName(dayName)}
+          {title}
           <br />
           <span className="text-primary">{t.receipt.forged}</span>
         </h1>
@@ -1658,7 +1867,7 @@ function ReceiptScreen({
       )}
 
       {/* Round card */}
-      {roundTotal > 0 && (
+      {round && round.total > 0 && (
         <div
           className="mx-[22px] mt-5 flex items-center justify-between gap-3 rounded-[14px] bg-card px-4 py-3.5"
           style={{ animation: `riseIn 0.4s ${EASE} 0.44s both` }}
@@ -1670,17 +1879,17 @@ function ReceiptScreen({
               </span>
             )}
             <span className="text-[13px] font-semibold">
-              {roundDone} {t.session.of} {roundTotal} {t.receipt.daysDone}
+              {round.done} {t.session.of} {round.total} {t.receipt.daysDone}
             </span>
           </div>
           <div
             className="grid gap-1"
-            style={{ gridTemplateColumns: `repeat(${roundTotal}, 14px)` }}
+            style={{ gridTemplateColumns: `repeat(${round.total}, 14px)` }}
           >
-            {Array.from({ length: roundTotal }).map((_, i) => (
+            {Array.from({ length: round.total }).map((_, i) => (
               <div
                 key={i}
-                className={`h-[5px] rounded-[3px] ${i < roundDone ? "bg-success" : "bg-foreground/[0.12]"}`}
+                className={`h-[5px] rounded-[3px] ${i < round.done ? "bg-success" : "bg-foreground/[0.12]"}`}
               />
             ))}
           </div>
@@ -1711,9 +1920,9 @@ function ReceiptScreen({
             {t.session.continueWorkout}
           </span>
         </button>
-        {nextDay && (
+        {round?.nextName && (
           <p className="mt-3 text-center text-[11px] tracking-[0.12em] text-muted-foreground uppercase">
-            {t.receipt.next} · {shortDayName(nextDay.name)}
+            {joinWords(t.home.nextAfterToday, round.nextName)}
           </p>
         )}
       </div>

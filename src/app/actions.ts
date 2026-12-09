@@ -5,7 +5,10 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { AUTH_COOKIE, checkPasscode, sessionToken } from "@/lib/auth";
-import { getRecentPriorSessionsForExercise } from "@/lib/queries";
+import {
+  getRecentPriorSessionsForExercise,
+  type RoundProgressView,
+} from "@/lib/queries";
 import {
   readinessToIncrease,
   summarizeExerciseSession,
@@ -37,6 +40,12 @@ import {
   createProgram,
   duplicateProgram,
   startFreestyleSession,
+  startCatchUpSession,
+  skipCatchUp,
+  addCatchUpEntry,
+  removeCatchUpEntry,
+  setPrescriptionExtra,
+  setCatchUpSettings,
   renameProgram,
   archiveProgram,
   restoreProgram,
@@ -55,6 +64,7 @@ import { streamCoach } from "@/lib/coach-stream";
 import { pregenerateSessionTips } from "@/lib/session-tips";
 import { deletePhotoFile } from "@/lib/photo-storage";
 import type { ExerciseType } from "@/db/schema";
+import { isMuscle } from "@/lib/muscles";
 
 // --- Auth ---
 
@@ -126,6 +136,41 @@ export async function startFreestyleSessionAction() {
   redirect(`/session/${sessionId}`);
 }
 
+/**
+ * Start (or resume) the round's catch-up session. Like a plan session its
+ * coach tips are pre-generated after the redirect.
+ */
+export async function startCatchUpSessionAction() {
+  const sessionId = await startCatchUpSession();
+  // Refused: a rest day, or no catch-up to start. Back home, which explains.
+  if (sessionId === null) redirect("/");
+  const locale = await getLocale();
+  after(() => pregenerateSessionTips(sessionId, locale));
+  redirect(`/session/${sessionId}`);
+}
+
+/** Skip this round's catch-up; only acts while catch-up is next. */
+export async function skipCatchUpAction() {
+  await skipCatchUp();
+  revalidatePath("/");
+}
+
+export async function addCatchUpEntryAction(input: {
+  sessionId: string;
+  exerciseId: string;
+}) {
+  await addCatchUpEntry(input.sessionId, input.exerciseId);
+  revalidatePath(`/session/${input.sessionId}`);
+}
+
+export async function removeCatchUpEntryAction(input: {
+  sessionId: string;
+  exerciseId: string;
+}) {
+  await removeCatchUpEntry(input.sessionId, input.exerciseId);
+  revalidatePath(`/session/${input.sessionId}`);
+}
+
 /** Close the current round early; the next one starts at the plan's first day. */
 export async function startNewRoundAction() {
   await startNewRound();
@@ -165,9 +210,12 @@ export async function finishSessionAction(formData: FormData) {
  * Mark a session complete WITHOUT redirecting — the Ember session flow shows
  * its "Forged" receipt client-side first, then navigates home from the receipt.
  */
-export async function completeSessionAction(input: { sessionId: string }) {
-  await completeSession(input.sessionId);
+export async function completeSessionAction(input: {
+  sessionId: string;
+}): Promise<RoundProgressView> {
+  const progress = await completeSession(input.sessionId);
   revalidatePath("/");
+  return progress;
 }
 
 /** Reopen a just-finished session so the user can keep logging. */
@@ -264,6 +312,14 @@ export async function updatePrescriptionAction(input: {
   revalidateProgram();
 }
 
+export async function setPrescriptionExtraAction(input: {
+  id: string;
+  isExtra: boolean;
+}) {
+  await setPrescriptionExtra(input.id, input.isExtra);
+  revalidateProgram();
+}
+
 export async function removePrescriptionAction(input: { id: string }) {
   await removePrescription(input.id);
   revalidateProgram();
@@ -330,9 +386,17 @@ export async function updateExerciseAction(input: {
   defaultRestSeconds?: number;
   isBodyweightPlus?: boolean;
   injuryNote?: string | null;
+  primaryMuscle?: string | null;
+  secondaryMuscles?: string[];
 }) {
-  const { id, ...values } = input;
-  await updateExercise(id, values);
+  const { id, primaryMuscle, secondaryMuscles, ...values } = input;
+  // Tags outside the muscle vocabulary are dropped, not stored.
+  await updateExercise(id, {
+    ...values,
+    primaryMuscle:
+      primaryMuscle === null || isMuscle(primaryMuscle) ? primaryMuscle : undefined,
+    secondaryMuscles: secondaryMuscles?.filter(isMuscle),
+  });
   revalidateProgram();
 }
 
@@ -365,6 +429,18 @@ export async function restoreProgramAction(input: { id: string }) {
 
 export async function setActiveProgramAction(input: { id: string }) {
   await setActiveProgram(input.id);
+  revalidateProgram();
+}
+
+export async function setCatchUpSettingsAction(input: {
+  programId: string;
+  enabled?: boolean;
+  size?: number;
+}) {
+  await setCatchUpSettings(input.programId, {
+    enabled: input.enabled,
+    size: input.size,
+  });
   revalidateProgram();
 }
 

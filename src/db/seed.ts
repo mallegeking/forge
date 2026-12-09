@@ -11,6 +11,8 @@ import {
   type ExerciseType,
 } from "./schema";
 import { nanoid } from "nanoid";
+import { muscleTagsFor } from "@/lib/exercise-catalog";
+import { formatSecondaryMuscles } from "@/lib/muscles";
 
 // Rest defaults by movement type (seconds). Compound lifts need longer rests.
 const REST: Record<ExerciseType, number> = { compound: 150, isolation: 90 };
@@ -163,12 +165,16 @@ async function seed() {
     EXERCISE_LIBRARY.map((ex) => {
       const id = nanoid();
       exerciseIdByName.set(ex.name, id);
+      const tags = muscleTagsFor(ex.name);
+      if (!tags) throw new Error(`No muscle tags for seed exercise: ${ex.name}`);
       return {
         id,
         name: ex.name,
         type: ex.type,
         defaultRestSeconds: REST[ex.type],
         injuryNote: ex.injuryNote ?? null,
+        primaryMuscle: tags.primary,
+        secondaryMuscles: formatSecondaryMuscles(tags.secondary, tags.primary),
       };
     })
   );

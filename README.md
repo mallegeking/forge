@@ -19,6 +19,9 @@ The whole app follows a single rule: reps first, then weight. Hit the top of the
 - **Workout tracker.** An editable multi-day program with per-set logging, a rest timer, and inline "ready to add weight" hints from a pure progression engine.
 - **Rounds, not weekdays.** Your plan's days run in a fixed order you can rearrange. Home shows what is next; a round is one pass through the plan, so a missed day just waits instead of being skipped.
 - **Rest days.** Pick the weekdays you rest; no new workout can be started on them, and a session already underway can still be finished.
+- **Musts and extras.** Each exercise on a day is a must or an extra, one tap in the program editor. Sessions mark the extras, and finishing only asks "are you sure?" when a must is unfinished.
+- **Muscle tags.** Each exercise has a primary muscle and any number of secondary ones, editable in the program editor. Picking from the built-in catalog copies its tags.
+- **Catch-up day.** A round can end with a catch-up session built from what you skipped: skipped musts first, then extras, favouring the muscles furthest behind their planned sets, each with its reason. Drop or add exercises as you go, skip it for a round, or switch it off and size it per plan.
 - **Smart progression.** Automatic deload rounds (every fourth round), plateau detection with break strategies, and reps-first to weight increment suggestions (compound +2.5 to 5 kg, isolation +1 to 2.5 kg).
 - **AI coach.** A streaming chat coach grounded in your actual logged training. It works with Anthropic, OpenRouter, Google Gemini, OpenAI, or any OpenAI-compatible gateway, set up in-app or through env. If no provider is configured, the coach just stays off.
 - **Proactive coach note.** A glanceable home-screen note that flags plateaus and lifts ready for more load. It costs no model call, since it reads the progression flags directly, until you tap through to chat.
@@ -71,14 +74,20 @@ Both commands below work on the database named by `TURSO_DATABASE_URL` (with `TU
 docker compose build db-tools
 ```
 
-1. Back up the database. With Docker Compose, copy `data/local.db`.
+1. Back up the database. Stop the app first, so nothing writes while you copy:
+
+   ```bash
+   docker compose stop app
+   ```
+
+   Then copy `data/local.db` together with any `data/local.db-wal` or `data/local.db-shm` file beside it, and keep the copies together.
 2. Apply the schema change, and check it before you confirm:
 
    ```bash
    docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
    ```
 
-   It prints the statements it is about to run and waits for your answer (it needs a terminal, which `docker compose run` provides). The only statement must be ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``. If it offers anything else, answer "No, abort" and stop.
+   It prints the statements it is about to run and waits for your answer (it needs a terminal, which `docker compose run` provides). With a version of Forge from before the catch-up day, the only statement must be ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``. With this version it offers that statement and seven more for the catch-up day: answer "No, abort" and follow "Both upgrades at once" under "Upgrading to the catch-up day" instead. If it offers anything else, answer "No, abort" and stop.
 3. Deploy the new version (`docker compose up -d --build`).
 4. Run the cutover once, in the app's timezone (the week boundary is local time; `db-tools` has the app's `TZ`), before you use the new version at all: no workout, no plan edit, no "Restart at round 1". It re-orders each plan's days from their old weekdays and sets the round from your calendar training week, so anything done in the new version before it would be undone or mixed up.
 
@@ -92,6 +101,98 @@ docker compose build db-tools
 Running the cutover again does nothing. If the database has already been used in rounds in a way the cutover would undo (after "Restart at round 1", or with a round counter past your training week), it refuses and changes nothing.
 
 If you skip step 4 the app still works: it starts at round 1 with nothing done, and the deload rhythm restarts from there.
+
+### Upgrading to the catch-up day
+
+This version adds musts and extras, muscle tags and the catch-up day. A fresh install needs nothing extra. On a database you already train with, the new version reads new columns, so they must exist before it serves a request.
+
+There are two paths, depending on whether your database has had the rounds upgrade. Step 2 tells you which one applies: the push offers seven statements if it has, and eight (the same seven plus ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``) if it has not. Start with the steps below. If step 2 offers eight, answer "No, abort" and switch to "Both upgrades at once" below; the backup you made in step 1 serves for it.
+
+The commands work on the database the `db-tools` service points at (`data/local.db`), as in the rounds upgrade. Rebuild it first:
+
+```bash
+docker compose build db-tools
+```
+
+1. Back up the database. Stop the app first, so nothing writes while you copy:
+
+   ```bash
+   docker compose stop app
+   ```
+
+   Then copy `data/local.db` together with any `data/local.db-wal` or `data/local.db-shm` file beside it, and keep the copies together.
+2. Apply the schema change, and check it before you confirm:
+
+   ```bash
+   docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
+   ```
+
+   It must offer exactly these seven statements, in any order, and nothing else:
+
+   ```
+   CREATE TABLE `catch_up_entries` (...)
+   CREATE UNIQUE INDEX `catch_up_entries_session_id_exercise_id_unique` ON `catch_up_entries` (`session_id`,`exercise_id`)
+   ALTER TABLE `exercises` ADD `primary_muscle` text
+   ALTER TABLE `exercises` ADD `secondary_muscles` text
+   ALTER TABLE `program_day_exercises` ADD `is_extra` integer
+   ALTER TABLE `programs` ADD `catch_up_enabled` integer
+   ALTER TABLE `programs` ADD `catch_up_size` integer
+   ```
+
+   If it offers these seven and ``ALTER TABLE `workout_sessions` ADD `round_number` integer;``, answer "No, abort" and follow "Both upgrades at once" below. If it offers anything else, in particular any `delete from`, answer "No, abort" and stop.
+3. Deploy the new version (`docker compose up -d --build`). From this moment catch-up is on for the round you are in: every exercise reads as a must and none has muscle tags yet, so anything you skipped on a day already done this round counts as a skipped must. The round rail gains a catch-up card, and a round whose days are all done but which had not moved on yet now shows catch-up as next. "Skip catch-up" on home moves on without it; switching catch-up off in the program editor removes it until you have done steps 4 to 7.
+4. Look at the drafted muscle tags for your own exercises. This writes nothing:
+
+   ```bash
+   docker compose run --rm db-tools npm run db:tags
+   ```
+
+   Its first line names the database it reads (`Database: /app/data/local.db` in Docker Compose); check that it is the one you mean. Then read the table. Exercises you renamed or created yourself show `no match`.
+5. If a drafted tag is wrong, set the right one yourself before step 6: open the exercise in the program editor (the exercise panel) and set its muscles. The fill keeps a tag that is already set, so step 6 leaves your choice alone; an exercise with only secondary muscles set is kept too.
+6. Write the tags:
+
+   ```bash
+   docker compose run --rm db-tools npm run db:tags -- --apply
+   ```
+
+7. In the program editor, tag the `no match` exercises and mark your extras. Until you mark extras, every exercise you skip shows up as a skipped must; an exercise without tags counts for no muscle.
+
+Catch-up is on for every plan, with room for 6 exercises, until you change that in the program editor.
+
+#### Both upgrades at once
+
+Use this path when step 2 above offered eight statements: your database has not had the rounds upgrade, and this version does both upgrades in one push. Rebuild `db-tools` first, as above.
+
+1. Back up the database, as in step 1 above: stop the app (`docker compose stop app`), then copy `data/local.db` together with any `-wal` or `-shm` file beside it. If you came here from step 2 above, the backup you made there is this backup.
+2. Apply the schema change, and check it before you confirm:
+
+   ```bash
+   docker compose run --rm db-tools npx drizzle-kit push --verbose --strict
+   ```
+
+   It must offer exactly these eight statements, in any order, and nothing else:
+
+   ```
+   CREATE TABLE `catch_up_entries` (...)
+   CREATE UNIQUE INDEX `catch_up_entries_session_id_exercise_id_unique` ON `catch_up_entries` (`session_id`,`exercise_id`)
+   ALTER TABLE `exercises` ADD `primary_muscle` text
+   ALTER TABLE `exercises` ADD `secondary_muscles` text
+   ALTER TABLE `program_day_exercises` ADD `is_extra` integer
+   ALTER TABLE `programs` ADD `catch_up_enabled` integer
+   ALTER TABLE `programs` ADD `catch_up_size` integer
+   ALTER TABLE `workout_sessions` ADD `round_number` integer
+   ```
+
+   If it offers anything else, in particular any `delete from`, answer "No, abort" and stop.
+3. Deploy the new version (`docker compose up -d --build`).
+4. Run the cutover at once, before you use the app at all: no workout, no plan edit, no "Restart at round 1". Everything said about it in step 4 of "Upgrading to rounds" holds here.
+
+   ```bash
+   docker compose run --rm db-tools npm run db:cutover
+   ```
+
+   Check that its first line names the database you mean, and that it ends with the round it set. Then open the app and check that home shows that round number, not "Round 1". What step 3 of the catch-up upgrade says about catch-up being on for the round you are in holds from here.
+5. Go on with steps 4 to 7 of the catch-up upgrade above: look at the drafted tags, fix any that are wrong in the program editor, write the tags, then tag the `no match` exercises and mark your extras.
 
 ## Configuration
 
@@ -119,6 +220,7 @@ The AI coach is optional. With no provider key it stays disabled, and you can al
 | `npm run db:generate` | Generate a SQL migration from the schema. |
 | `npm run db:seed` | Seed a starter program. |
 | `npm run db:cutover` | One-time upgrade of existing training history from weeks to rounds. |
+| `npm run db:tags` | Show the drafted muscle tags for your exercises; with `-- --apply`, fill in the ones not set yet. |
 
 ## Project layout
 

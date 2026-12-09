@@ -3,7 +3,7 @@ import {
   isSessionDone, doneDayIds, nextUp, isRoundComplete, isDeloadRound,
   resolveRound, parseRestWeekdays, formatRestWeekdays, isRestDay, mayStartSession,
   resequenceByWeekday, daysBetween, isoWeekday, startOfIsoWeek, type RoundSession,
-  displayRoundOf, progressAfterSession, cutoverDecision, cutoverPlanOrder,
+  displayRoundOf, progressAfterSession, cutoverDecision, cutoverPlanOrder, isDeloadFor,
 } from "./rotation";
 
 const days = [
@@ -119,6 +119,36 @@ describe("resolveRound", () => {
     // Counter kept counting to 41; a reset set base to 40.
     const r = resolveRound({ ...base, storedRound: 41, base: 40, sessions: [] });
     expect(r).toMatchObject({ round: 41, displayRound: 1, isDeload: false });
+  });
+  it("waits for an unsettled catch-up before advancing", () => {
+    const all = [session("push"), session("legs"), session("pull")];
+    const r = resolveRound({ ...base, sessions: all, catchUpSettled: false });
+    expect(r).toMatchObject({ round: 27, advanced: false, allDaysDone: true });
+    expect(r.nextDay).toBeNull();
+    expect([...r.doneDayIds].sort()).toEqual(["legs", "pull", "push"]);
+  });
+  it("advances once catch-up is settled", () => {
+    const all = [session("push"), session("legs"), session("pull")];
+    const r = resolveRound({ ...base, sessions: all, catchUpSettled: true });
+    expect(r).toMatchObject({ round: 28, advanced: true, allDaysDone: false });
+    expect(r.doneDayIds.size).toBe(0);
+    expect(r.nextDay?.id).toBe("push");
+  });
+  it("reports whether every day of an open round is done", () => {
+    expect(resolveRound({ ...base, sessions: [session("push")] }).allDaysDone).toBe(false);
+  });
+});
+
+describe("isDeloadFor", () => {
+  it("every fourth round from the base", () => {
+    expect(isDeloadFor(28, 0, null)).toBe(true);
+    expect(isDeloadFor(27, 0, null)).toBe(false);
+    expect(isDeloadFor(44, 40, null)).toBe(true);
+    expect(isDeloadFor(40, 40, null)).toBe(false);
+  });
+  it("not for the postponed round", () => {
+    expect(isDeloadFor(28, 0, "28")).toBe(false);
+    expect(isDeloadFor(32, 0, "28")).toBe(true);
   });
 });
 

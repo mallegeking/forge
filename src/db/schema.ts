@@ -16,6 +16,10 @@ export const programs = sqliteTable("programs", {
   name: text("name").notNull(),
   isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
   archivedAt: integer("archived_at", { mode: "timestamp" }),
+  // Catch-up day settings (see lib/catchup). Null means the default: on, and
+  // up to 6 exercises.
+  catchUpEnabled: integer("catch_up_enabled", { mode: "boolean" }),
+  catchUpSize: integer("catch_up_size"),
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -54,6 +58,11 @@ export const exercises = sqliteTable("exercises", {
     .default(false),
   // Permanent injury/flag note (e.g. shoulder, lower back, wrist concerns).
   injuryNote: text("injury_note"),
+  // Muscle tags (keys from lib/muscles): the primary muscle and the main
+  // helpers as comma-separated keys. Read them through parseMuscle /
+  // parseSecondaryMuscles; null means untagged.
+  primaryMuscle: text("primary_muscle"),
+  secondaryMuscles: text("secondary_muscles"),
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -76,6 +85,8 @@ export const programDayExercises = sqliteTable("program_day_exercises", {
   targetSets: integer("target_sets").notNull(),
   repMin: integer("rep_min").notNull(),
   repMax: integer("rep_max").notNull(),
+  // An extra can be skipped without owing it; null or false is a must.
+  isExtra: integer("is_extra", { mode: "boolean" }),
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -169,6 +180,36 @@ export const sessionTips = sqliteTable(
   })
 );
 
+// The exercises a catch-up session was built with, in order, with the
+// prescription each one carries and why it was picked: the muscle it served
+// and that muscle's done / planned credit in the round at build time.
+export const catchUpEntries = sqliteTable(
+  "catch_up_entries",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => workoutSessions.id, { onDelete: "cascade" }),
+    exerciseId: text("exercise_id")
+      .notNull()
+      .references(() => exercises.id),
+    orderIndex: integer("order_index").notNull(),
+    targetSets: integer("target_sets").notNull(),
+    repMin: integer("rep_min").notNull(),
+    repMax: integer("rep_max").notNull(),
+    isMust: integer("is_must", { mode: "boolean" }).notNull(),
+    reasonMuscle: text("reason_muscle"),
+    reasonDone: real("reason_done"),
+    reasonPlanned: real("reason_planned"),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    sessionExerciseUnique: unique().on(table.sessionId, table.exerciseId),
+  })
+);
+
 // Simple key/value app state — e.g. trainingStartDate (when week counting began).
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
@@ -210,5 +251,6 @@ export type WorkoutSession = typeof workoutSessions.$inferSelect;
 export type SetLog = typeof setLogs.$inferSelect;
 export type SessionExerciseNote = typeof sessionExerciseNotes.$inferSelect;
 export type SessionTip = typeof sessionTips.$inferSelect;
+export type CatchUpEntry = typeof catchUpEntries.$inferSelect;
 export type BodyweightLog = typeof bodyweightLogs.$inferSelect;
 export type ProgressPhoto = typeof progressPhotos.$inferSelect;

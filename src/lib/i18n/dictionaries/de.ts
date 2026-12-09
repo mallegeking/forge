@@ -31,6 +31,13 @@ export const de: Dictionary = {
       "Der Anbieter hat den API-Key abgelehnt — prüf die Coach-Einstellungen.",
     aiUnreachable:
       "Das Modell war nicht erreichbar. Prüf die Verbindung und versuch es erneut.",
+    /** Tag on an extra (skippable) exercise wherever a day's list is shown. */
+    extraTag: "extra",
+    /**
+     * Name des Nachhol-Tags überall, wo eine Einheit oder ein Tag angezeigt
+     * wird; der gespeicherte Name des reservierten Tags wird nie gezeigt.
+     */
+    catchUp: "Nachholen",
   },
 
   weekdays: [
@@ -139,6 +146,21 @@ export const de: Dictionary = {
     newRound: "Neue Runde starten",
     newRoundConfirm:
       "Neue Runde starten? Nicht erledigte Tage dieser Runde entfallen.",
+    // Unterzeile eines Plantags mit Extras: „7 Pflicht · 4 Extra"
+    mustCount: "Pflicht",
+    mustsCount: "Pflicht",
+    extraCount: "Extra",
+    extrasCount: "Extra",
+    // Nachholen ist dran: „6 Übungen aus dem, was in dieser Runde liegen blieb"
+    catchUpPicksSuffix: "aus dem, was in dieser Runde liegen blieb",
+    // Warum eine Übung dabei ist: „Brust: 6 von 13 geplanten Sätzen"
+    catchUpReasonOf: "von",
+    catchUpReasonSuffix: "geplanten Sätzen",
+    // Karte in der Rundenleiste, solange Tage offen sind und nichts liegen blieb.
+    catchUpNothingYet: "noch nichts nachzuholen",
+    skipCatchUp: "Nachholen überspringen",
+    skipCatchUpConfirm:
+      "Nachholen für diese Runde überspringen? Das Ausgelassene verfällt und die nächste Runde beginnt.",
   },
 
   settings: {
@@ -338,6 +360,16 @@ export const de: Dictionary = {
     injuryNotePlaceholder: "Verletzungshinweis (optional)…",
     editExerciseHint:
       "Änderungen gelten überall, wo diese Übung vorkommt — Verlauf und Diagramme bleiben erhalten.",
+    must: "Pflicht",
+    extra: "Extra",
+    catchUpDay: "Nachhol-Tag",
+    catchUpHint:
+      "Beendet jede Runde mit einer Einheit aus dem, was du ausgelassen hast.",
+    catchUpSize: "Übungen höchstens",
+    primaryMuscle: "Hauptmuskel",
+    secondaryMuscles: "Nebenmuskeln",
+    muscleNotSet: "Nicht gesetzt",
+    noMuscleSet: "Kein Muskel gesetzt",
   },
 
   session: {
@@ -404,6 +436,10 @@ export const de: Dictionary = {
     coachHold: "Halten",
     coachPlateau: "Plateau",
     coachFirstTime: "Erstes Mal",
+    // Nachhol-Einheit: nimmt eine Übung ohne erfassten Satz aus der Liste.
+    dropExercise: "Aus dieser Einheit entfernen",
+    // Auswahl beim Nachholen: die übrigen liegen gebliebenen Übungen, vor der Bibliothek.
+    leftoversHeading: "In dieser Runde liegen geblieben",
   },
 
   receipt: {
@@ -422,7 +458,6 @@ export const de: Dictionary = {
     kg: "KG",
     // „2 von 5 Tagen erledigt": erledigte Plantage der Runde
     daysDone: "Tagen erledigt",
-    next: "Weiter",
     done: "Fertig",
     min: "Min",
     noPrs: "Keine neuen PRs",
@@ -472,5 +507,24 @@ export const de: Dictionary = {
     e1rm: "Geschätztes 1RM",
     currentE1rm: "Aktuelle Schätzung",
     noData: "Noch keine Einheiten erfasst.",
+  },
+
+  muscles: {
+    chest: "Brust",
+    lats: "Latissimus",
+    upper_back: "Oberer Rücken",
+    front_delts: "Vordere Schulter",
+    side_delts: "Seitliche Schulter",
+    rear_delts: "Hintere Schulter",
+    biceps: "Bizeps",
+    triceps: "Trizeps",
+    forearms: "Unterarme",
+    quads: "Quadrizeps",
+    hamstrings: "Beinbeuger",
+    glutes: "Gesäß",
+    adductors: "Adduktoren",
+    calves: "Waden",
+    abs: "Bauch",
+    lower_back: "Unterer Rücken",
   },
 };

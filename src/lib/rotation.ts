@@ -1,7 +1,7 @@
 // Rotation rules for the training plan. The plan's days run in a fixed order
 // regardless of the calendar: the app shows the next day not yet done in the
-// current round, a round ends once every day is done, and every fourth round
-// is a deload. Rest weekdays block starting a new session, nothing more.
+// current round, a round ends once every day is done and its catch-up is
+// settled (catchup.ts), and every fourth round is a deload. Rest weekdays block starting a new session, nothing more.
 //
 // These are pure functions over plain data so they can be unit tested and
 // shared by the home screen, session creation and the AI coach without
@@ -30,6 +30,8 @@ export type ResolvedRound = {
   deloadStarted: boolean;
   /** The stored round was complete, so `round` is the stored round + 1. */
   advanced: boolean;
+  /** Every plan day of the reported round is done (it waits on catch-up). */
+  allDaysDone: boolean;
 };
 
 /**
@@ -77,17 +79,32 @@ export function isDeloadRound(displayRound: number): boolean {
 }
 
 /**
+ * Whether identity round `round` is a deload: on the cadence counted from
+ * `base`, unless the athlete postponed the deload of exactly that round.
+ */
+export function isDeloadFor(
+  round: number,
+  base: number,
+  postponedRound: string | null
+): boolean {
+  return isDeloadRound(round - base) && postponedRound !== String(round);
+}
+
+/**
  * Where the athlete stands in the rotation. The stored round only moves on
  * when a new session is started: if every day of the stored round is done,
- * this reports the next round (empty, starting at the first day) and flags
- * `advanced` so the caller can persist it. Otherwise it describes the stored
- * round as it is.
+ * and its catch-up is settled, this reports the next round (empty, starting
+ * at the first day) and flags `advanced` so the caller can persist it.
+ * Otherwise it describes the stored round as it is; with every day done but
+ * catch-up unsettled, `allDaysDone` is set and `nextDay` is null.
  *
  * A postponed ("skipped") deload records the identity round the athlete opted
  * out of; cadence resumes on the next multiple of 4.
  *
  * @param input.sessions Sessions stamped with `storedRound`.
  * @param input.base Display offset set by a reset; `displayRound = round - base`.
+ * @param input.catchUpSettled Whether the stored round's catch-up is settled
+ *   (see isCatchUpSettled in catchup.ts); defaults to true.
  */
 export function resolveRound(input: {
   storedRound: number;
@@ -96,10 +113,12 @@ export function resolveRound(input: {
   sessions: RoundSession[];
   postponedRound: string | null;
   now: Date;
+  catchUpSettled?: boolean;
 }): ResolvedRound {
   const { storedRound, base, days, sessions, postponedRound, now } = input;
   const done = doneDayIds(days, sessions, now);
-  const advanced = isRoundComplete(days, done);
+  const allDone = isRoundComplete(days, done);
+  const advanced = allDone && (input.catchUpSettled ?? true);
   const round = advanced ? storedRound + 1 : storedRound;
   const displayRound = round - base;
   const doneIds = advanced ? new Set<string>() : done;
@@ -108,9 +127,10 @@ export function resolveRound(input: {
     displayRound,
     doneDayIds: doneIds,
     nextDay: nextUp(days, doneIds),
-    isDeload: isDeloadRound(displayRound) && postponedRound !== String(round),
+    isDeload: isDeloadFor(round, base, postponedRound),
     deloadStarted: !advanced && sessions.some((s) => s.isDeload),
     advanced,
+    allDaysDone: !advanced && allDone,
   };
 }
 
