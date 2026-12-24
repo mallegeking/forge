@@ -35,5 +35,8 @@ export function checkPasscode(input: string): boolean {
 /** Is a request cookie value a currently-valid session token? */
 export function isValidSessionValue(value: string | undefined): boolean {
   if (!value) return false;
+  // No passcode configured means no valid session: otherwise HMAC("") — a
+  // value anyone can derive from this source — would unlock the app.
+  if (!passcode()) return false;
   return timingSafeEqual(value, sessionToken());
 }
