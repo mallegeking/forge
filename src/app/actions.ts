@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { AUTH_COOKIE, checkPasscode, sessionToken } from "@/lib/auth";
+import { AUTH_COOKIE, checkPasscode, isValidSessionValue, sessionToken } from "@/lib/auth";
 import {
   getRecentPriorSessionsForExercise,
   type RoundProgressView,
@@ -58,6 +58,19 @@ import {
   deleteProgressPhoto,
 } from "@/lib/mutations";
 import { LOCALE_COOKIE, isLocale } from "@/lib/i18n/config";
+
+/**
+ * Passcode gate for server actions. The proxy only guards page navigations;
+ * actions are POSTs to a page route the proxy lets through (e.g. /login), so
+ * each action must re-check the session itself. Called first in every action
+ * below except loginAction (which is how you get a session). Throws a redirect
+ * for an unauthenticated caller, so it works whether the action redirects or
+ * returns a value.
+ */
+async function requireUnlocked() {
+  const value = (await cookies()).get(AUTH_COOKIE)?.value;
+  if (!isValidSessionValue(value)) redirect("/login");
+}
 import { getLocale } from "@/lib/i18n/server";
 import { getCoachProvider } from "@/lib/coach-config";
 import { streamCoach } from "@/lib/coach-stream";
@@ -88,6 +101,7 @@ export async function loginAction(formData: FormData) {
 }
 
 export async function logoutAction() {
+  await requireUnlocked();
   const cookieStore = await cookies();
   cookieStore.delete(AUTH_COOKIE);
   redirect("/login");
@@ -96,6 +110,7 @@ export async function logoutAction() {
 // --- Locale ---
 
 export async function setLocaleAction(locale: string) {
+  await requireUnlocked();
   if (!isLocale(locale)) return;
   const cookieStore = await cookies();
   cookieStore.set(LOCALE_COOKIE, locale, {
@@ -110,6 +125,7 @@ export async function setLocaleAction(locale: string) {
 // --- Training sessions ---
 
 export async function startSessionAction(formData: FormData) {
+  await requireUnlocked();
   const dayId = String(formData.get("dayId") ?? "");
   const sessionId = await startOrResumeSession(dayId);
   // Refused: today is a rest day. Back home, which explains why.
@@ -129,6 +145,7 @@ export async function startSessionAction(formData: FormData) {
  * for — the session starts empty and tips are fetched per exercise on demand.
  */
 export async function startFreestyleSessionAction() {
+  await requireUnlocked();
   const sessionId = await startFreestyleSession();
   revalidatePath("/");
   // Refused: today is a rest day. Back home, which explains why.
@@ -141,6 +158,7 @@ export async function startFreestyleSessionAction() {
  * coach tips are pre-generated after the redirect.
  */
 export async function startCatchUpSessionAction() {
+  await requireUnlocked();
   const sessionId = await startCatchUpSession();
   // Refused: a rest day, or no catch-up to start. Back home, which explains.
   if (sessionId === null) redirect("/");
@@ -151,6 +169,7 @@ export async function startCatchUpSessionAction() {
 
 /** Skip this round's catch-up; only acts while catch-up is next. */
 export async function skipCatchUpAction() {
+  await requireUnlocked();
   await skipCatchUp();
   revalidatePath("/");
 }
@@ -159,6 +178,7 @@ export async function addCatchUpEntryAction(input: {
   sessionId: string;
   exerciseId: string;
 }) {
+  await requireUnlocked();
   await addCatchUpEntry(input.sessionId, input.exerciseId);
   revalidatePath(`/session/${input.sessionId}`);
 }
@@ -167,12 +187,14 @@ export async function removeCatchUpEntryAction(input: {
   sessionId: string;
   exerciseId: string;
 }) {
+  await requireUnlocked();
   await removeCatchUpEntry(input.sessionId, input.exerciseId);
   revalidatePath(`/session/${input.sessionId}`);
 }
 
 /** Close the current round early; the next one starts at the plan's first day. */
 export async function startNewRoundAction() {
+  await requireUnlocked();
   await startNewRound();
   revalidatePath("/");
 }
@@ -186,6 +208,7 @@ export async function exerciseSessionContextAction(input: {
   sessionId: string;
   exerciseId: string;
 }) {
+  await requireUnlocked();
   const prior = await getRecentPriorSessionsForExercise(
     input.exerciseId,
     input.sessionId,
@@ -200,6 +223,7 @@ export async function exerciseSessionContextAction(input: {
 }
 
 export async function finishSessionAction(formData: FormData) {
+  await requireUnlocked();
   const sessionId = String(formData.get("sessionId") ?? "");
   await completeSession(sessionId);
   revalidatePath("/");
@@ -213,6 +237,7 @@ export async function finishSessionAction(formData: FormData) {
 export async function completeSessionAction(input: {
   sessionId: string;
 }): Promise<RoundProgressView> {
+  await requireUnlocked();
   const progress = await completeSession(input.sessionId);
   revalidatePath("/");
   return progress;
@@ -220,22 +245,26 @@ export async function completeSessionAction(input: {
 
 /** Reopen a just-finished session so the user can keep logging. */
 export async function reopenSessionAction(input: { sessionId: string }) {
+  await requireUnlocked();
   await reopenSession(input.sessionId);
   revalidatePath("/");
 }
 
 export async function postponeDeloadAction() {
+  await requireUnlocked();
   await postponeDeload();
   revalidatePath("/");
 }
 
 export async function resetTrainingProgressAction() {
+  await requireUnlocked();
   await resetTrainingProgress();
   revalidatePath("/");
   revalidatePath("/settings");
 }
 
 export async function setRestWeekdaysAction(input: { weekdays: number[] }) {
+  await requireUnlocked();
   await setRestWeekdays(input.weekdays);
   revalidatePath("/");
   revalidatePath("/settings");
@@ -249,6 +278,7 @@ export async function logSetAction(input: {
   weightKg: number;
   reps: number;
 }) {
+  await requireUnlocked();
   const set = await logSet(input);
   revalidatePath(`/session/${input.sessionId}`);
   return set;
@@ -260,11 +290,13 @@ export async function updateSetAction(input: {
   weightKg: number;
   reps: number;
 }) {
+  await requireUnlocked();
   await updateSet(input.id, { weightKg: input.weightKg, reps: input.reps });
   revalidatePath(`/session/${input.sessionId}`);
 }
 
 export async function deleteSetAction(input: { id: string; sessionId: string }) {
+  await requireUnlocked();
   await deleteSet(input.id);
   revalidatePath(`/session/${input.sessionId}`);
 }
@@ -274,6 +306,7 @@ export async function saveNoteAction(input: {
   exerciseId: string;
   note: string;
 }) {
+  await requireUnlocked();
   await upsertExerciseNote(input);
   revalidatePath(`/session/${input.sessionId}`);
 }
@@ -294,6 +327,7 @@ export async function addExerciseToDayAction(input: {
   repMin: number;
   repMax: number;
 }) {
+  await requireUnlocked();
   await addExerciseToDay(input);
   revalidateProgram();
 }
@@ -304,6 +338,7 @@ export async function updatePrescriptionAction(input: {
   repMin: number;
   repMax: number;
 }) {
+  await requireUnlocked();
   await updatePrescription(input.id, {
     targetSets: input.targetSets,
     repMin: input.repMin,
@@ -316,11 +351,13 @@ export async function setPrescriptionExtraAction(input: {
   id: string;
   isExtra: boolean;
 }) {
+  await requireUnlocked();
   await setPrescriptionExtra(input.id, input.isExtra);
   revalidateProgram();
 }
 
 export async function removePrescriptionAction(input: { id: string }) {
+  await requireUnlocked();
   await removePrescription(input.id);
   revalidateProgram();
 }
@@ -329,6 +366,7 @@ export async function reorderPrescriptionAction(input: {
   id: string;
   direction: "up" | "down";
 }) {
+  await requireUnlocked();
   await reorderPrescription(input.id, input.direction);
   revalidateProgram();
 }
@@ -337,6 +375,7 @@ export async function swapPrescriptionExerciseAction(input: {
   id: string;
   exerciseId: string;
 }) {
+  await requireUnlocked();
   await swapPrescriptionExercise(input.id, input.exerciseId);
   revalidateProgram();
 }
@@ -345,11 +384,13 @@ export async function addProgramDayAction(input: {
   programId: string;
   name: string;
 }) {
+  await requireUnlocked();
   await addProgramDay(input);
   revalidateProgram();
 }
 
 export async function renameDayAction(input: { id: string; name: string }) {
+  await requireUnlocked();
   await renameDay(input.id, input.name);
   revalidateProgram();
 }
@@ -358,11 +399,13 @@ export async function reorderDayAction(input: {
   id: string;
   direction: "up" | "down";
 }) {
+  await requireUnlocked();
   await reorderDay(input.id, input.direction);
   revalidateProgram();
 }
 
 export async function removeDayAction(input: { id: string }) {
+  await requireUnlocked();
   await removeDay(input.id);
   revalidateProgram();
 }
@@ -374,6 +417,7 @@ export async function createExerciseAction(input: {
   isBodyweightPlus?: boolean;
   injuryNote?: string | null;
 }) {
+  await requireUnlocked();
   const id = await createExercise(input);
   revalidateProgram();
   return id;
@@ -389,6 +433,7 @@ export async function updateExerciseAction(input: {
   primaryMuscle?: string | null;
   secondaryMuscles?: string[];
 }) {
+  await requireUnlocked();
   const { id, primaryMuscle, secondaryMuscles, ...values } = input;
   // Tags outside the muscle vocabulary are dropped, not stored.
   await updateExercise(id, {
@@ -401,33 +446,39 @@ export async function updateExerciseAction(input: {
 }
 
 export async function createProgramAction(input: { name: string }) {
+  await requireUnlocked();
   const id = await createProgram(input.name);
   revalidateProgram();
   return id;
 }
 
 export async function duplicateProgramAction(input: { id: string; name?: string }) {
+  await requireUnlocked();
   const id = await duplicateProgram(input.id, input.name);
   revalidateProgram();
   return id;
 }
 
 export async function renameProgramAction(input: { id: string; name: string }) {
+  await requireUnlocked();
   await renameProgram(input.id, input.name);
   revalidateProgram();
 }
 
 export async function archiveProgramAction(input: { id: string }) {
+  await requireUnlocked();
   await archiveProgram(input.id);
   revalidateProgram();
 }
 
 export async function restoreProgramAction(input: { id: string }) {
+  await requireUnlocked();
   await restoreProgram(input.id);
   revalidateProgram();
 }
 
 export async function setActiveProgramAction(input: { id: string }) {
+  await requireUnlocked();
   await setActiveProgram(input.id);
   revalidateProgram();
 }
@@ -437,6 +488,7 @@ export async function setCatchUpSettingsAction(input: {
   enabled?: boolean;
   size?: number;
 }) {
+  await requireUnlocked();
   await setCatchUpSettings(input.programId, {
     enabled: input.enabled,
     size: input.size,
@@ -450,6 +502,7 @@ export async function logBodyweightAction(input: {
   weightKg: number;
   measuredAt?: string;
 }) {
+  await requireUnlocked();
   await logBodyweight({
     weightKg: input.weightKg,
     measuredAt: input.measuredAt ? new Date(input.measuredAt) : undefined,
@@ -458,6 +511,7 @@ export async function logBodyweightAction(input: {
 }
 
 export async function deleteBodyweightAction(input: { id: string }) {
+  await requireUnlocked();
   await deleteBodyweight(input.id);
   revalidatePath("/bodyweight");
 }
@@ -470,12 +524,14 @@ export async function saveCoachSettingsAction(input: {
   baseUrl?: string;
   apiKey?: string;
 }) {
+  await requireUnlocked();
   await saveCoachSettings(input);
   revalidatePath("/settings");
   revalidatePath("/coach");
 }
 
 export async function disconnectCoachAction() {
+  await requireUnlocked();
   await clearCoachSettings();
   revalidatePath("/settings");
   revalidatePath("/coach");
@@ -490,6 +546,7 @@ export async function saveNutritionAction(input: {
   proteinOverride?: string | null;
   preferences?: string | null;
 }) {
+  await requireUnlocked();
   await saveNutritionConfig(input);
   revalidatePath("/nutrition");
 }
@@ -497,6 +554,7 @@ export async function saveNutritionAction(input: {
 // --- Progress photos ---
 
 export async function deletePhotoAction(input: { id: string }) {
+  await requireUnlocked();
   await deleteProgressPhoto(input.id);
   await deletePhotoFile(input.id);
   revalidatePath("/photos");
@@ -504,6 +562,7 @@ export async function deletePhotoAction(input: { id: string }) {
 
 /** Live check of the currently-saved provider — used by the Settings "Test" button. */
 export async function testCoachAction(): Promise<{ ok: boolean; message: string }> {
+  await requireUnlocked();
   const provider = await getCoachProvider();
   if (!provider) return { ok: false, message: "No provider configured yet." };
   const name = provider.kind === "anthropic" ? "anthropic" : provider.provider;
